@@ -299,7 +299,8 @@ final class GisMapViewModel extends ChangeNotifier {
   GisSnapshotController get snapshotManager => _sources.snapshotManager;
 
   /// On-demand public property owner access.
-  PropertyOwnerRepository? get propertyOwners => _sources.propertyOwners;
+  PropertyOwnerRepository? get propertyOwners =>
+      _mode == DataMode.live ? _sources.propertyOwners : null;
 
   /// County historical imagery catalog access, when the county publishes one.
   ///
@@ -879,6 +880,7 @@ final class GisMapViewModel extends ChangeNotifier {
       return;
     }
     _mode = mode;
+    clearSelection();
     _errorMessage = null;
     _addresses = const [];
     _parcels = const [];

@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:riverside_atlas/data/services/property_owner_source.dart';
 import 'package:http/http.dart' as http;
 import 'package:riverside_atlas/data/services/arcgis_json.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
@@ -100,25 +99,22 @@ final class FocusedGisDiscovery {
           page.add(result);
           if (sourceUrl != null) return;
           current.checked++;
-          if (result['parcelOutlineCandidate'] == true ||
-              (result['ownerCandidates'] as List? ?? []).isNotEmpty ||
-              (result['ownerFields'] as List? ?? []).isNotEmpty) {
+          if (result['status'] == 'sampled') {
             current.findingCount++;
             if (current.findings.length < 60) {
               current.findings.add({
                 for (final entry in result.entries)
-                  if (entry.key != 'sampleAttributes' && entry.key != 'fields')
-                    entry.key: entry.value,
+                  if (entry.key != 'fields') entry.key: entry.value,
               });
             }
           }
         }
-      } on Object catch (error) {
+      } on Object {
         current.failures++;
         page.add({
           'sourceUrl': job.url,
           'status': 'unavailable',
-          'reason': '$error',
+          'reason': 'Publisher request failed.',
         });
       }
     }
@@ -182,12 +178,12 @@ final class FocusedGisDiscovery {
       'portalDiscoveryStatus': model.discoveryStatus.name,
       'pendingEntries': current.queue.length,
       'hasMore': current.queue.isNotEmpty,
-      'findings': current.findings,
+      'findings': List.of(current.findings),
       'findingsOmitted': current.findingCount - current.findings.length,
       'sampledLayers': page,
       'note':
           'At most 5 records per spatial layer, not a parcel or owner census. '
-          'Candidates are published field values, not verified ownership. '
+          'Owner field names describe the publisher schema. '
           'Tables have schema only and cannot be assigned to this area without a verified join. '
           'Complete means all enumerated entries were attempted; failures and unavailable sources remain gaps. '
           'Call discover_area_data again while hasMore is true.',
@@ -308,7 +304,7 @@ final class FocusedGisDiscovery {
       'geometryType': 'esriGeometryPolygon',
       'inSR': '4326',
       'spatialRel': 'esriSpatialRelIntersects',
-      'outFields': '*',
+      if (data['objectIdField'] case final String oid) 'outFields': oid,
       'outSR': '4326',
       'returnGeometry': 'true',
       'geometryPrecision': '6',
@@ -336,32 +332,6 @@ final class FocusedGisDiscovery {
       'outlineEvidence': polygon && parcelHint
           ? 'Parcel-like schema/title; polygon geometry checked in area sample. Review before adopting.'
           : null,
-      'ownerCandidates': [
-        for (final row in rows)
-          for (final field in owners)
-            if (publishedOwnerName(arcGisObject(row['attributes'])[field])
-                case final value?)
-              {
-                'field': field,
-                'value': _shortValue(value),
-                'confidence': 'owner-labelled field',
-                'parcelIds': {
-                  for (final id in parcelFields)
-                    id: arcGisObject(row['attributes'])[id],
-                },
-              },
-      ],
-      'sampleAttributes': [
-        for (final row in rows)
-          {
-            for (final field in visibleFields)
-              '${field['name']}': _shortValue(
-                arcGisObject(row['attributes'])['${field['name']}'],
-              ),
-          },
-      ],
-      'sampleAttributesMayBeTrimmed':
-          fieldOffset > 0 || nextField < fields.length,
     };
   }
 
@@ -430,6 +400,3 @@ bool _ownerField(Map f) => [f['name'], f['alias']].any((v) {
     r'^(owner(s|name)?[0-9]*|owner(first|last|full)name|ownernm[0-9]*|ownname[0-9]*|taxownername|deedholder|proprietor|vestedowner)$',
   ).hasMatch(key);
 });
-Object? _shortValue(Object? value) => value is String && value.length > 200
-    ? '${value.substring(0, 200)}…'
-    : value;

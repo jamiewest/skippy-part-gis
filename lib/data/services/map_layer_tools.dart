@@ -338,9 +338,6 @@ AIFunction _describeLayer(MapWorkspace workspace) => AIFunctionFactory.create(
         'status': 'ready',
         'metadata': {
           for (final key in [
-            'description',
-            'serviceDescription',
-            'copyrightText',
             'capabilities',
             'pixelType',
             'bandCount',
@@ -359,7 +356,13 @@ AIFunction _describeLayer(MapWorkspace workspace) => AIFunctionFactory.create(
                       (metadata[key] as String).length.clamp(0, 4000),
                     )
                   : metadata[key],
-          'layers': page,
+          'layers': [
+            for (final layer in page.whereType<Map>())
+              {
+                for (final key in ['id', 'name', 'type', 'parentLayerId'])
+                  if (layer.containsKey(key)) key: layer[key],
+              },
+          ],
         },
         'nextOffset': offset + page.length < layers.length
             ? offset + page.length

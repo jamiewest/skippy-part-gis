@@ -181,13 +181,13 @@ AIFunction _discoverAreaData(
   description:
       'Samples GIS schemas and up to five records from every queryable '
       'spatial layer in the focused area, including inactive services. Finds '
-      'potential parcel outlines even without addresses, and possible owner '
-      'names with original fields and source URLs. Uses the drawn shape, or '
+      'potential parcel outlines even without addresses, and the owner '
+      'field names and source URLs. Uses the drawn shape, or '
       'viewport otherwise. Each call continues a bounded page of discovery; '
       'repeat while hasMore is true. A changed focus starts a new scan. '
       'For more columns, pass a discovered layer sourceUrl and its '
       'nextFieldOffset as fieldOffset. Omit both to continue the catalog scan. '
-      'Read sampleAttributes and field aliases for unusual schemas. Candidates '
+      'Read field aliases for unusual schemas. Candidates '
       'are evidence to review, not verified ownership. Nonspatial tables are '
       'schema-only until a parcel-ID join can establish area membership.',
   parametersSchema: const {
@@ -301,7 +301,7 @@ AIFunction _describeSelection(
   description:
       'Returns the parcel or address the user has selected on the map, '
       'including its assessor parcel number, land use, acreage, resolved '
-      'street address and published owner name where those exist. Many '
+      'street address and owner field availability. Many '
       'counties publish none of these; the answer says which are missing '
       'rather than leaving them blank.',
   callback: (arguments, {CancellationToken? cancellationToken}) async {
@@ -311,7 +311,6 @@ AIFunction _describeSelection(
     if (parcel == null && address == null) {
       return 'Nothing is selected on the map.';
     }
-    final ownership = model.propertyOwnership;
     return {
       if (address != null)
         'address': {
@@ -332,10 +331,7 @@ AIFunction _describeSelection(
         'resolvedStreetAddress':
             '${situs.streetAddress}, ${situs.city} ${situs.zipCode}',
       'ownerLookup': model.ownerLookupStatus.name,
-      if (ownership != null) ...{
-        'owner': ownership.ownerName,
-        'ownerSource': ownership.sourceUri.toString(),
-      },
+      'hasOwnerField': model.propertyOwners != null,
       if (model.propertyOwners == null)
         'ownerNote':
             'The active parcel source has no configured public GIS owner field.',

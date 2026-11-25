@@ -21,7 +21,6 @@ import 'package:riverside_atlas/data/services/local_gis_store.dart';
 import 'package:riverside_atlas/data/services/overlay_feature_service.dart';
 import 'package:riverside_atlas/data/services/overpass_alpr_service.dart';
 import 'package:riverside_atlas/data/services/portal_discovery_service.dart';
-import 'package:riverside_atlas/data/services/property_owner_cache_store.dart';
 import 'package:riverside_atlas/data/services/snapshot_manager.dart';
 import 'package:riverside_atlas/data/services/us_geography.g.dart';
 import 'package:riverside_atlas/domain/models/us_place.dart';
@@ -311,10 +310,9 @@ final class AppDependencies {
   PropertyOwnerRepository? _propertyOwners(CountySource county) {
     final ownerSource = county.ownerSource?.call(client);
     if (ownerSource == null) return null;
-    return CachedPropertyOwnerRepository(
+    return LivePropertyOwnerRepository(
       countyId: _dataKey(county),
       service: ownerSource,
-      cache: PropertyOwnerCacheStore(database),
     );
   }
 }

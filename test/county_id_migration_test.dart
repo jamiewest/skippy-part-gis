@@ -50,20 +50,12 @@ void main() {
             value: '{}',
           ),
         );
-    await database
-        .into(database.propertyOwnerCache)
-        .insert(
-          PropertyOwnerCacheCompanion.insert(
-            propertyKey: 'us:ca:riverside:apn:213191035',
-            parcelId: '213191035',
-            matchedAddress: '3641 6TH ST',
-            sourceUrl: 'https://example.test',
-            status: 'found',
-            checkedAt: DateTime.utc(2026),
-            expiresAt: DateTime.utc(2027),
-            ownerName: const Value('EXAMPLE OWNER'),
-          ),
-        );
+    for (final table in ['property_owner_cache', 'unclaimed_property_cache']) {
+      await database.customStatement('CREATE TABLE $table (owner_name TEXT)');
+      await database.customStatement(
+        "INSERT INTO $table VALUES ('Legacy name')",
+      );
+    }
     return database;
   }
 
@@ -107,23 +99,23 @@ void main() {
     ]);
   });
 
-  test('moves cached owner names onto the new key format', () async {
-    final database = await legacyDatabase();
-    addTearDown(database.close);
-
-    await migrate(database);
-
-    final rows = await database
-        .customSelect(
-          'SELECT property_key, owner_name FROM property_owner_cache',
-        )
-        .get();
-    check(rows).length.equals(1);
-    check(
-      rows.single.read<String>('property_key'),
-    ).equals('us:ca_riverside:apn:213191035');
-    check(rows.single.read<String>('owner_name')).equals('EXAMPLE OWNER');
-  });
+  for (final version in [5, 6]) {
+    test('schema $version upgrade deletes legacy owner tables', () async {
+      final database = await legacyDatabase();
+      addTearDown(database.close);
+      await database.migration.onUpgrade(
+        database.createMigrator(),
+        version,
+        database.schemaVersion,
+      );
+      final rows = await database
+          .customSelect(
+            "SELECT name FROM sqlite_master WHERE name IN ('property_owner_cache','unclaimed_property_cache')",
+          )
+          .get();
+      expect(rows, isEmpty);
+    });
+  }
 
   test('leaves an already-migrated database alone', () async {
     // The upgrade only runs once, but a rerun must not double the prefix.

@@ -10,7 +10,6 @@ final class PropertyOwnership {
     required this.matchedAddress,
     required this.sourceUri,
     required this.checkedAt,
-    this.isSaved = false,
   });
 
   /// The current owner name published by the source.
@@ -27,7 +26,4 @@ final class PropertyOwnership {
 
   /// Time the public source was checked.
   final DateTime checkedAt;
-
-  /// Whether this instance was restored from the persistent cache.
-  final bool isSaved;
 }

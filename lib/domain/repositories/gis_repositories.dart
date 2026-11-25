@@ -51,10 +51,10 @@ abstract interface class PropertyOwnerRepository {
   /// Finds the public owner record for [parcel].
   Future<PropertyOwnership?> lookupParcel(Parcel parcel);
 
-  /// Discards any saved result and checks [address] again.
+  /// Checks the live GIS source for [address] again.
   Future<PropertyOwnership?> refreshAddress(Address address);
 
-  /// Discards any saved result and checks [parcel] again.
+  /// Checks the live GIS source for [parcel] again.
   Future<PropertyOwnership?> refreshParcel(Parcel parcel);
 }
 

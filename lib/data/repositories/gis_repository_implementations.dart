@@ -1,7 +1,6 @@
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/data/services/arcgis_service.dart';
 import 'package:riverside_atlas/data/services/local_gis_store.dart';
-import 'package:riverside_atlas/data/services/property_owner_cache_store.dart';
 import 'package:riverside_atlas/data/services/property_owner_source.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
@@ -146,79 +145,31 @@ final class CountyBoundaryRepository implements BoundaryRepository {
   }
 }
 
-/// Owner access backed by the county site and a persistent SQLite cache.
-final class CachedPropertyOwnerRepository implements PropertyOwnerRepository {
-  /// Creates cached owner access for the county named by [countyId].
-  const CachedPropertyOwnerRepository({
+/// Reads owner attributes only from the configured live GIS source.
+final class LivePropertyOwnerRepository implements PropertyOwnerRepository {
+  const LivePropertyOwnerRepository({
     required this.countyId,
     required this.service,
-    required this.cache,
   });
 
-  /// County whose identifier scopes every saved result.
   final String countyId;
-
-  /// The county's live public owner source.
   final PropertyOwnerSource service;
 
-  /// Persistent owner-result cache.
-  final PropertyOwnerCacheStore cache;
+  @override
+  Future<PropertyOwnership?> lookupAddress(Address address) => service
+      .lookupByAddress(OwnerQuery.fromAddress(address, countyId: countyId));
 
   @override
-  Future<PropertyOwnership?> lookupAddress(Address address) {
-    final query = OwnerQuery.fromAddress(address, countyId: countyId);
-    return _lookup(query, () => service.lookupByAddress(query));
-  }
+  Future<PropertyOwnership?> lookupParcel(Parcel parcel) =>
+      service.lookupByApn(OwnerQuery.fromParcel(parcel, countyId: countyId));
 
   @override
-  Future<PropertyOwnership?> lookupParcel(Parcel parcel) {
-    final query = OwnerQuery.fromParcel(parcel, countyId: countyId);
-    return _lookup(query, () => service.lookupByApn(query));
-  }
+  Future<PropertyOwnership?> refreshAddress(Address address) =>
+      lookupAddress(address);
 
   @override
-  Future<PropertyOwnership?> refreshAddress(Address address) {
-    final query = OwnerQuery.fromAddress(address, countyId: countyId);
-    return _fetch(query, () => service.lookupByAddress(query));
-  }
-
-  @override
-  Future<PropertyOwnership?> refreshParcel(Parcel parcel) {
-    final query = OwnerQuery.fromParcel(parcel, countyId: countyId);
-    return _fetch(query, () => service.lookupByApn(query));
-  }
-
-  Future<PropertyOwnership?> _lookup(
-    OwnerQuery query,
-    Future<PropertyOwnership?> Function() fetch,
-  ) async {
-    final cached = await cache.readFresh(query.cacheKey, service.sourceUri);
-    if (cached != null) {
-      return cached.ownership;
-    }
-    return _fetch(query, fetch);
-  }
-
-  /// Checks the county source and keeps any saved answer if it cannot be read.
-  ///
-  /// A county site being briefly unreachable should not blank an owner the map
-  /// already showed, so a prior result is preferred over surfacing the error.
-  Future<PropertyOwnership?> _fetch(
-    OwnerQuery query,
-    Future<PropertyOwnership?> Function() fetch,
-  ) async {
-    final prior = await cache.readAny(query.cacheKey, service.sourceUri);
-    try {
-      final ownership = await fetch();
-      await cache.save(query.cacheKey, ownership, sourceUri: service.sourceUri);
-      return ownership;
-    } on Object {
-      if (prior?.ownership case final saved?) {
-        return saved;
-      }
-      rethrow;
-    }
-  }
+  Future<PropertyOwnership?> refreshParcel(Parcel parcel) =>
+      lookupParcel(parcel);
 }
 
 /// Address access for a county nothing publishes address points for.

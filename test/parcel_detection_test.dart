@@ -483,8 +483,8 @@ void main() {
         subject: OwnerQuerySubject.parcel,
         sourceId: 1,
         apn: '123-456',
-      ).cacheKey,
-      'us:ca_riverside:apn:123456',
+      ).normalizedApn,
+      '123456',
     );
   });
   test('ambiguous address owner is never guessed', () async {

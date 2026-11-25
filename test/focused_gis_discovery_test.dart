@@ -137,10 +137,8 @@ void main() {
     );
     final layer = (next['sampledLayers'] as List).single as Map;
     expect(layer['nextFieldOffset'], isNull);
-    expect(
-      (layer['sampleAttributes'] as List).single['column29'],
-      'Unexpected Name LLC',
-    );
+    expect((layer['fields'] as List).last['name'], 'column29');
+    expect(jsonEncode(next), isNot(contains('Unexpected Name LLC')));
     expect(next['layersInspected'], 1);
     final count = requests;
     final invalid = await discovery.inspect(
@@ -182,14 +180,19 @@ void main() {
       final finding = (result['findings'] as List).single as Map;
       expect(finding['parcelOutlineCandidate'], true);
       expect(finding['sourceUrl'], '$_root/Records/MapServer/0');
-      final owners = finding['ownerCandidates'] as List;
-      expect(owners.map((o) => (o as Map)['value']), ['Example Family Trust']);
-      expect(owners.first['parcelIds'], {'P_ID': '123-456'});
-      expect(owners.single['confidence'], 'owner-labelled field');
+      expect(finding['ownerFields'], ['HOLDER']);
+      for (final value in [
+        'Example Family Trust',
+        'Jane Example',
+        '7 Main St',
+        '123-456',
+      ]) {
+        expect(jsonEncode(result), isNot(contains(value)));
+      }
       expect(workspace.requireViewModel.activeOverlays, isEmpty);
       expect(workspace.requireViewModel.parcelsAvailable, false);
       final query = requests.last.queryParameters;
-      expect(query['outFields'], '*');
+      expect(query['outFields'], isNot('*'));
       expect(query['resultRecordCount'], '5');
       expect(query['spatialRel'], 'esriSpatialRelIntersects');
       final count = requests.length;
@@ -251,7 +254,8 @@ void main() {
       expect(result['unsupportedServices'], 1);
       expect(queries, hasLength(2));
       expect(queries.any((q) => q.contains('/2/')), false);
-      expect((result['findings'] as List).last['status'], 'schemaOnly');
+      expect(result['findings'], isEmpty);
+      expect((result['sampledLayers'] as List).single['status'], 'schemaOnly');
     },
   );
 

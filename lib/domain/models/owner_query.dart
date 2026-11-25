@@ -16,8 +16,7 @@ enum OwnerQuerySubject {
 ///
 /// Every county source needs the same facts to search and to confirm a match,
 /// but each reaches them through a different site. Flattening [Address] and
-/// [Parcel] once here keeps county resolvers free of GIS models and gives the
-/// owner cache a single place to derive its key.
+/// [Parcel] once here keeps county resolvers free of GIS models.
 @immutable
 final class OwnerQuery {
   /// Creates a lookup request.
@@ -96,32 +95,10 @@ final class OwnerQuery {
   /// The ZIP code.
   final String zipCode;
 
-  /// The parcel number reduced to uppercase letters and digits for comparison and cache keys.
+  /// The parcel number reduced to uppercase letters and digits for comparison.
   String get normalizedApn => normalizeApn(apn);
 
   /// Whether enough street components are present to search by address.
   bool get hasStreetAddress =>
       houseNumber != null && streetName.trim().isNotEmpty;
-
-  /// Stable cache key for this property, shared by both lookup subjects.
-  ///
-  /// A parcel number identifies the same property whichever feature the user
-  /// clicked, so selecting an address and then its parcel reuses one saved
-  /// result. Counties without a published parcel number fall back to their own
-  /// feature identifier, which only ever matches the same subject.
-  ///
-  /// The format is part of the on-disk cache contract. Changing it orphans
-  /// every row already saved in an installed database; schema 6 rewrites what
-  /// was saved under the older California-only form.
-  ///
-  /// The state is no longer a separate segment because [countyId] carries it:
-  /// `ca_riverside` says California where the old `ca:riverside` said it
-  /// twice, and a Texas county could not have been spelled at all.
-  String get cacheKey {
-    final apn = normalizedApn;
-    if (apn.isNotEmpty) {
-      return 'us:$countyId:apn:$apn';
-    }
-    return 'us:$countyId:${subject.name}:$sourceId';
-  }
 }

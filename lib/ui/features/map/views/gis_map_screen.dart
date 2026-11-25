@@ -2060,8 +2060,9 @@ class _OwnerDetailRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${viewModel.parcelSourceLabel ?? ownership?.sourceUri.host ?? viewModel.countyName}'
-                    '${ownership?.isSaved == true ? ' • saved locally' : ''}',
+                    viewModel.parcelSourceLabel ??
+                        ownership?.sourceUri.host ??
+                        viewModel.countyName,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

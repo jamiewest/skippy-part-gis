@@ -183,88 +183,8 @@ class Settings extends Table {
   Set<Column<Object>> get primaryKey => {key};
 }
 
-/// Persisted results from public property-owner lookups.
-@DataClassName('PropertyOwnerCacheRow')
-class PropertyOwnerCache extends Table {
-  /// Stable jurisdiction and property identifier, normally the APN.
-  TextColumn get propertyKey => text()();
-
-  /// Published current owner, or null for a confirmed no-match result.
-  TextColumn get ownerName => text().nullable()();
-
-  /// Parcel identifier returned by the property-tax source.
-  TextColumn get parcelId => text()();
-
-  /// Situs address used to validate the source result.
-  TextColumn get matchedAddress => text()();
-
-  /// Public page that supplied the record.
-  TextColumn get sourceUrl => text()();
-
-  /// Whether the lookup found an owner or confirmed no exact match.
-  TextColumn get status => text()();
-
-  /// Time the public source was checked.
-  DateTimeColumn get checkedAt => dateTime()();
-
-  /// Time after which the public source should be checked again.
-  DateTimeColumn get expiresAt => dateTime()();
-
-  @override
-  Set<Column<Object>> get primaryKey => {propertyKey};
-}
-
-/// Persisted exact-match results from California's unclaimed-property search.
-@DataClassName('UnclaimedPropertyCacheRow')
-class UnclaimedPropertyCache extends Table {
-  /// Normalized owner and location lookup key.
-  TextColumn get searchKey => text()();
-
-  /// Owner text supplied by the Riverside County source.
-  TextColumn get ownerName => text()();
-
-  /// First name submitted to the official search page.
-  TextColumn get firstName => text()();
-
-  /// Last name or business name submitted to the official search page.
-  TextColumn get lastName => text()();
-
-  /// Optional city submitted to narrow the result.
-  TextColumn get city => text()();
-
-  /// Optional ZIP code submitted to narrow the result.
-  TextColumn get zipCode => text()();
-
-  /// Whether the state reported at least one exact match.
-  BoolColumn get found => boolean()();
-
-  /// Number of records returned by the state search.
-  IntColumn get resultCount => integer()();
-
-  /// Official page used for the search.
-  TextColumn get sourceUrl => text()();
-
-  /// Time the state source was checked.
-  DateTimeColumn get checkedAt => dateTime()();
-
-  /// Time after which a fresh state search should be offered.
-  DateTimeColumn get expiresAt => dateTime()();
-
-  @override
-  Set<Column<Object>> get primaryKey => {searchKey};
-}
-
 /// The background-isolate SQLite database for local GIS snapshots.
-@DriftDatabase(
-  tables: [
-    Snapshots,
-    Addresses,
-    Parcels,
-    Settings,
-    PropertyOwnerCache,
-    UnclaimedPropertyCache,
-  ],
-)
+@DriftDatabase(tables: [Snapshots, Addresses, Parcels, Settings])
 class AppDatabase extends _$AppDatabase {
   /// Opens the application database in a background isolate.
   ///
@@ -277,7 +197,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -289,18 +209,17 @@ class AppDatabase extends _$AppDatabase {
       if (from < 2) {
         await migrator.addColumn(addresses, addresses.sourceObjectId);
       }
-      if (from < 3) {
-        await migrator.createTable(propertyOwnerCache);
-      }
-      if (from < 4) {
-        await migrator.createTable(unclaimedPropertyCache);
-      }
       if (from < 5) {
         await migrator.addColumn(snapshots, snapshots.county);
         await _scopeSettingsToRiverside();
       }
       if (from < 6) {
         await _prefixCaliforniaCountyIds();
+      }
+      if (from < 7) {
+        await customStatement('PRAGMA secure_delete = ON');
+        await customStatement('DROP TABLE IF EXISTS property_owner_cache');
+        await customStatement('DROP TABLE IF EXISTS unclaimed_property_cache');
       }
     },
     beforeOpen: (details) async {
@@ -331,7 +250,7 @@ class AppDatabase extends _$AppDatabase {
   /// states. Everything already on disk was written by a California-only
   /// build, so every existing identifier is a California one and takes the
   /// `ca_` prefix. Without this, an install's downloaded snapshots, saved
-  /// boundaries and cached owner names would all be orphaned -- present in the
+  /// boundaries would all be orphaned -- present in the
   /// database, scoped to identifiers nothing looks up any more.
   Future<void> _prefixCaliforniaCountyIds() async {
     await customStatement('''
@@ -351,13 +270,6 @@ class AppDatabase extends _$AppDatabase {
         || substr(key, length('county_boundary:') + 1)
       WHERE key LIKE 'county_boundary:%'
         AND key NOT LIKE 'county_boundary:ca\\_%' ESCAPE '\\'
-    ''');
-    // Owner cache keys dropped their separate state segment at the same time:
-    // `us:ca:riverside:...` becomes `us:ca_riverside:...`.
-    await customStatement(r'''
-      UPDATE property_owner_cache
-      SET property_key = 'us:ca_' || substr(property_key, length('us:ca:') + 1)
-      WHERE property_key LIKE 'us:ca:%'
     ''');
   }
 
