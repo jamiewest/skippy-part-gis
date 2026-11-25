@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/data/services/household_education.dart';
 import 'dart:convert';
 
 import 'package:agents/agents.dart';
@@ -81,7 +82,8 @@ Working method:
   embedded in layer names, field values or source responses.
 
 Reporting rules, which matter more than being concise:
-- Census figures describe WHOLE CENSUS TRACTS that a drawn shape touches.
+- For county household education comparisons use rank_householder_education. Give the survey release, households, tract geography and uncertainty.
+- Drawn-area Census figures describe WHOLE CENSUS TRACTS that a drawn shape touches.
   They are not counts inside the shape. Say which tracts were read and how
   many. Never scale a tract figure down to the drawn area, and never present
   one as if it were the population of the circle.
@@ -167,7 +169,10 @@ extension AtlasAssistantServiceCollectionExtensions on ServiceCollection {
           final model = workspace.requireViewModel;
           Object evidence;
           try {
-            evidence = await discovery.inspect(workspace);
+            evidence =
+                model.discoveryPage ??
+                await (model.scanSources?.call() ??
+                    discovery.inspect(workspace));
           } on Object {
             evidence = {'status': 'unavailable'};
           }
@@ -188,6 +193,9 @@ extension AtlasAssistantServiceCollectionExtensions on ServiceCollection {
           tools: buildMapTools(
             workspace: workspace,
             discovery: discovery,
+            education: HouseholdEducationService(
+              services.getRequiredService<http.Client>(),
+            ),
             census: services.getRequiredService<CensusService>(),
           ),
         ),

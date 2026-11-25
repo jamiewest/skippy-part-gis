@@ -672,6 +672,15 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     key: const PageStorageKey('phone-layers'),
     padding: const EdgeInsets.symmetric(vertical: 8),
     children: [
+      if (model.scanSources != null || model.loadEducation != null)
+        ViewDiscoveryPanel(
+          key: ObjectKey(model),
+          model: model,
+          showPlace: (point) {
+            widget.mapController.move(point, 14);
+            _close();
+          },
+        ),
       if (model.activeOverlays.isNotEmpty) ...[
         const ListTile(title: Text('Active layers')),
         for (final overlay in model.activeOverlays)

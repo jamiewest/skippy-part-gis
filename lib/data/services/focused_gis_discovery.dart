@@ -1,3 +1,6 @@
+import 'package:latlong2/latlong.dart';
+import 'package:riverside_atlas/data/services/county_source.dart';
+import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -9,10 +12,12 @@ import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
 /// A page bounds network work and prompt size; subsequent calls continue it.
 /// Discovery is independent of the stricter address/snapshot source selector.
 final class FocusedGisDiscovery {
-  FocusedGisDiscovery(this.client, {this.pageSize = 16}) : assert(pageSize > 0);
+  FocusedGisDiscovery(this.client, {this.pageSize = 16, this.findPortals})
+    : assert(pageSize > 0);
 
   final http.Client client;
   final int pageSize;
+  final Future<List<GisPortal>> Function(CountySource county)? findPortals;
   _Scan? _scan;
   Future<Map<String, Object?>>? _pending;
 
@@ -45,17 +50,25 @@ final class FocusedGisDiscovery {
     int fieldOffset = 0,
   }) async {
     final model = workspace.requireViewModel;
-    final county = workspace.requireCounty;
+    final selectedCounty = workspace.requireCounty;
     if (!model.overlaysAvailable) {
       return {
         'status': 'unavailable',
         'reason': 'GIS discovery needs live mode.',
       };
     }
-    await model.discoverPortals();
     final area =
         model.areaSelection?.shape ??
-        RectangleArea(model.visibleExtent ?? county.extent);
+        RectangleArea(model.visibleExtent ?? selectedCounty.extent);
+    final bounds = area.bounds;
+    final center = LatLng(
+      (bounds.north + bounds.south) / 2,
+      (bounds.east + bounds.west) / 2,
+    );
+    final county = selectedCounty.extent.contains(center)
+        ? selectedCounty
+        : CountySources.nearest(center);
+    final local = county == selectedCounty;
     final geometry = jsonEncode({
       'rings': [
         [
@@ -65,26 +78,65 @@ final class FocusedGisDiscovery {
       ],
       'spatialReference': {'wkid': 4326},
     });
-    final key = '${county.fips}|$geometry';
+    bool focusIsCurrent() =>
+        !model.disposed &&
+        model.overlaysAvailable &&
+        identical(workspace.viewModel, model) &&
+        (model.areaSelection?.shape ??
+                    RectangleArea(model.visibleExtent ?? selectedCounty.extent))
+                .ring
+                .toString() ==
+            area.ring.toString();
+    final key = '${county?.fips}|$geometry';
     var scan = _scan;
     if (scan == null || scan.key != key || !identical(scan.model, model)) {
       scan = _scan = _Scan(key, model, geometry);
-      if (county.layers case final layers?) {
+      if (county?.layers case final layers?) {
         scan.add(
           _Job(
             layers.parcelQuery.toString().replaceFirst(RegExp(r'/query$'), ''),
-            county.detectedParcels?.publisherLabel ?? layers.parcelQuery.host,
+            county?.detectedParcels?.publisherLabel ?? layers.parcelQuery.host,
             _Kind.layer,
           ),
         );
       }
     }
+    // A viewport outside the selected county can still discover its publishers.
+    if (!local && county != null && !scan.regionalSearchStarted) {
+      scan.regionalSearchStarted = true;
+      for (final portal in [
+        ...county.portals,
+        for (final city in county.cities)
+          if (city.bounds.intersects(bounds)) ...city.portals,
+      ]) {
+        scan.add(_Job(portal.root, portal.publisher, _Kind.catalogue));
+      }
+      if (findPortals != null) {
+        try {
+          for (final portal in await findPortals!(county)) {
+            scan.add(_Job(portal.root, portal.publisher, _Kind.catalogue));
+          }
+        } on Object {
+          scan.failures++;
+        }
+      }
+    }
+    if (local) await model.discoverPortals();
     // Newly discovered city/county portals join the same scan without
     // discarding samples already read for this focus.
-    for (final portal in model.portals) {
+    for (final portal in model.portals.where(
+      (p) => local || p.tier == PortalTier.national,
+    )) {
       scan.add(_Job(portal.root, portal.publisher, _Kind.catalogue));
     }
     final current = scan;
+    if (sourceUrl == null &&
+        current.queue.isEmpty &&
+        current.failedJobs.isNotEmpty) {
+      current.queue.addAll(current.failedJobs);
+      current.failedJobs.clear();
+      current.failures = 0;
+    }
     final page = <Map<String, Object?>>[];
     var remaining = pageSize;
     final deadline = DateTime.now().add(const Duration(seconds: 20));
@@ -111,6 +163,7 @@ final class FocusedGisDiscovery {
         }
       } on Object {
         current.failures++;
+        if (sourceUrl == null) current.failedJobs.add(job);
         page.add({
           'sourceUrl': job.url,
           'status': 'unavailable',
@@ -130,7 +183,8 @@ final class FocusedGisDiscovery {
       }
       await visit(job);
     } else {
-      while (remaining > 0 &&
+      while (focusIsCurrent() &&
+          remaining > 0 &&
           current.queue.isNotEmpty &&
           DateTime.now().isBefore(deadline)) {
         final batch = current.queue
@@ -141,20 +195,7 @@ final class FocusedGisDiscovery {
         await Future.wait(batch.map(visit));
       }
     }
-    if (!identical(workspace.viewModel, model) ||
-        jsonEncode(
-              (workspace.requireViewModel.areaSelection?.shape ??
-                      RectangleArea(
-                        workspace.requireViewModel.visibleExtent ??
-                            county.extent,
-                      ))
-                  .ring
-                  .map((p) => [p.longitude, p.latitude])
-                  .toList(),
-            ) !=
-            jsonEncode(
-              area.ring.map((p) => [p.longitude, p.latitude]).toList(),
-            )) {
+    if (!focusIsCurrent()) {
       return {
         'status': 'focusChanged',
         'note': 'Discard these results and inspect the current focus again.',
@@ -162,7 +203,7 @@ final class FocusedGisDiscovery {
     }
     return {
       'status': current.queue.isEmpty ? 'complete' : 'partial',
-      'county': county.displayName,
+      'county': county?.displayName ?? 'Visible map area',
       'focus': model.areaSelection == null
           ? 'visible extent (county before first viewport)'
           : area.description,
@@ -369,6 +410,8 @@ final class _Scan {
   final String key, geometry;
   final Object model;
   final queue = <_Job>[];
+  final failedJobs = <_Job>[];
+  bool regionalSearchStarted = false;
   final jobs = <String, _Job>{};
   final findings = <Map<String, Object?>>[];
   int checked = 0, failures = 0, unsupported = 0, findingCount = 0;

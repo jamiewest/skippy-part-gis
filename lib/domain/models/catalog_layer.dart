@@ -35,7 +35,12 @@ final class CatalogService {
     required this.name,
     required this.type,
     required this.themes,
+    this.layerId,
+    this.layerTitle,
   });
+
+  final int? layerId;
+  final String? layerTitle;
 
   /// The catalogue this service was listed from.
   final GisPortal portal;
@@ -49,17 +54,44 @@ final class CatalogService {
   /// Themes this service's name matched, for grouping the picker.
   final List<String> themes;
 
+  /// A single sampled, queryable sublayer can be drawn and identified directly.
+  static CatalogService? fromDiscovery(Map row) {
+    final url = Uri.tryParse(row['sourceUrl']?.toString() ?? '');
+    if (url == null || !url.isScheme('https')) return null;
+    final match = RegExp(
+      r'^(.*?/rest/services)/(.+)/(MapServer|FeatureServer)/(\d+)$',
+      caseSensitive: false,
+    ).firstMatch(url.toString());
+    if (match == null) return null;
+    return CatalogService(
+      portal: GisPortal(
+        root: match[1]!,
+        publisher: row['publisher'] as String? ?? url.host,
+        tier: PortalTier.partner,
+      ),
+      name: match[2]!,
+      type: match[3]!,
+      layerId: int.parse(match[4]!),
+      layerTitle: row['layer'] as String?,
+      themes: const [],
+    );
+  }
+
   /// Stable identifier, unique across every portal in a county.
-  String get id => '${portal.root}|$name|$type';
+  String get id =>
+      '${portal.root}|$name|$type${layerId == null ? '' : '|$layerId'}';
 
   /// The service endpoint.
-  Uri get uri => Uri.parse('${portal.root}/$name/$type');
+  Uri get uri => Uri.parse(
+    '${portal.root}/$name/$type${layerId == null ? '' : '/$layerId'}',
+  );
 
   /// The folder this service lives in, or empty at the catalogue root.
   String get folder => name.contains('/') ? name.split('/').first : '';
 
   /// Human-readable title: the last path segment, de-punctuated.
   String get title {
+    if (layerTitle case final label?) return label;
     final leaf = name.split('/').last;
     final spaced = leaf
         .replaceAll('_', ' ')
@@ -69,12 +101,14 @@ final class CatalogService {
   }
 
   /// How this service would be drawn.
-  OverlayRender get render => switch (type) {
-    'MapServer' => OverlayRender.exportImage,
-    'ImageServer' => OverlayRender.imageServer,
-    'FeatureServer' => OverlayRender.featureQuery,
-    _ => OverlayRender.unsupported,
-  };
+  OverlayRender get render => layerId != null
+      ? OverlayRender.featureQuery
+      : switch (type) {
+          'MapServer' => OverlayRender.exportImage,
+          'ImageServer' => OverlayRender.imageServer,
+          'FeatureServer' => OverlayRender.featureQuery,
+          _ => OverlayRender.unsupported,
+        };
 
   /// Whether this service is worth offering in a layer picker.
   ///

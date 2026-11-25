@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/data/services/household_education.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/route_view_model.dart';
 import 'package:riverside_atlas/domain/repositories/county_data_sources.dart';
 
@@ -115,6 +116,8 @@ final class GisMapViewModel extends ChangeNotifier {
     required this.alprCameras,
     required this.overlayFeatures,
     this.routing,
+    this.scanSources,
+    this.loadEducation,
     this.imageryCatalog,
     this.layerCatalog,
     this.portalDiscovery,
@@ -148,6 +151,62 @@ final class GisMapViewModel extends ChangeNotifier {
 
   /// Display name of the county being read, such as `Riverside County, CA`.
   final String countyName;
+
+  final Future<Map<String, Object?>> Function({
+    String? sourceUrl,
+    int fieldOffset,
+  })?
+  scanSources;
+  final Future<HouseholdEducation> Function()? loadEducation;
+  Map<String, Object?>? _discoveryPage;
+  Map<String, Object?>? get discoveryPage =>
+      _sourceFocus == _lastScan ? _discoveryPage : null;
+  bool get disposed => _disposed;
+  bool scanningSources = false;
+  String? _lastScan;
+
+  String? get _sourceFocus {
+    final viewport = _lastViewport;
+    if (!overlaysAvailable ||
+        viewport == null ||
+        (viewport.zoom < 9 && _areaSelection == null)) {
+      return null;
+    }
+    final b = viewport.bounds;
+    return _areaSelection?.shape.ring.join('|') ??
+        '${b.west},${b.south},${b.east},${b.north}';
+  }
+
+  /// Coalesces pans while a bounded discovery page is in flight. A stale
+  /// completion can trigger the newest viewport, but cannot publish its rows.
+  Future<void> refreshDiscovery({bool nextPage = false}) async {
+    final read = scanSources;
+    if (read == null || _disposed) return;
+    final focus = _sourceFocus;
+    if (focus != _lastScan) {
+      _discoveryPage = null;
+      notifyListeners();
+    }
+    if (scanningSources || (!nextPage && focus == _lastScan)) return;
+    _lastScan = focus;
+    if (focus == null) return;
+    scanningSources = true;
+    notifyListeners();
+    try {
+      final page = await read();
+      if (!_disposed &&
+          focus == _sourceFocus &&
+          page['status'] != 'focusChanged') {
+        _discoveryPage = page;
+      }
+    } on Object {
+      if (focus == _sourceFocus) _discoveryPage = {'status': 'unavailable'};
+    } finally {
+      scanningSources = false;
+      notifyListeners();
+      if (!_disposed && focus != _sourceFocus) unawaited(refreshDiscovery());
+    }
+  }
 
   /// Owns route planning independently of county parcel and viewport queries.
   final RouteViewModel? routing;
@@ -756,6 +815,7 @@ final class GisMapViewModel extends ChangeNotifier {
       status: AreaSelectionStatus.loading,
     );
     _areaSelection = pending;
+    unawaited(refreshDiscovery());
     notifyListeners();
     final repository = switch (_mode) {
       DataMode.live => liveAddresses,
@@ -811,6 +871,7 @@ final class GisMapViewModel extends ChangeNotifier {
   void clearAreaSelection() {
     _areaSelectionGeneration++;
     _areaSelection = null;
+    unawaited(refreshDiscovery());
     notifyListeners();
   }
 
@@ -1028,6 +1089,7 @@ final class GisMapViewModel extends ChangeNotifier {
     // Not awaited: what publishes here is a question about the panel, and
     // the map must never wait on it.
     unawaited(_discoverPlaces(request));
+    unawaited(refreshDiscovery());
 
     try {
       final addressRepository = switch (_mode) {
@@ -1535,6 +1597,11 @@ final class GisMapViewModel extends ChangeNotifier {
   /// sub-layer ids, which only the service's own metadata carries — this is
   /// the one request per service the catalogue listing deliberately skips.
   Future<void> _prepareOverlay(ActiveOverlay overlay) async {
+    if (overlay.service.layerId != null) {
+      overlay.featureQueries = [Uri.parse('${overlay.service.uri}/query')];
+      await _loadOverlay(overlay, _lastViewport);
+      return;
+    }
     final catalog = layerCatalog;
     if (overlay.isImagery || catalog == null) {
       overlay.status = OverlayStatus.ready;

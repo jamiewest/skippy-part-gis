@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/ui/features/map/widgets/view_discovery_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_builder_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_map_layer.dart';
 
@@ -1152,6 +1153,12 @@ class _ToolsContent extends StatelessWidget {
             icon: Icons.layers_outlined,
           ),
           const SizedBox(height: 10),
+          if (viewModel.scanSources != null || viewModel.loadEducation != null)
+            ViewDiscoveryPanel(
+              key: ObjectKey(viewModel),
+              model: viewModel,
+              showPlace: (point) => mapController.move(point, 14),
+            ),
           _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog),
         ],
         if (viewModel.imageryAvailable) ...[

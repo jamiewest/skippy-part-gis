@@ -1,3 +1,6 @@
+import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
+import 'package:riverside_atlas/data/services/focused_gis_discovery.dart';
+import 'package:riverside_atlas/data/services/household_education.dart';
 import 'package:riverside_atlas/data/services/valhalla_routing_service.dart';
 import 'package:riverside_atlas/data/services/route_geocoding_service.dart';
 import 'package:riverside_atlas/data/services/route_camera_service.dart';
@@ -210,7 +213,13 @@ final class AppDependencies {
       }
     }
 
-    return GisMapViewModel(
+    final workspace = MapWorkspace();
+    final discovery = FocusedGisDiscovery(
+      client,
+      findPortals: (region) async => await _discoveryFor(region)?.call() ?? [],
+    );
+    late final GisMapViewModel model;
+    model = GisMapViewModel(
       routing: RouteViewModel(
         planner: RoutePlanner(
           routing: ValhallaRoutingService(
@@ -226,6 +235,12 @@ final class AppDependencies {
         geocoder: PhotonRouteGeocoder(client, endpoint: geocodingEndpoint),
       ),
       countyName: county.displayName,
+      scanSources: ({sourceUrl, fieldOffset = 0}) => discovery.inspect(
+        workspace,
+        sourceUrl: sourceUrl,
+        fieldOffset: fieldOffset,
+      ),
+      loadEducation: () => HouseholdEducationService(client).rank(county.fips),
       countyExtent: county.extent,
       stateCode: county.state?.displayAbbreviation ?? '',
       liveAddresses: initial.liveAddresses,
@@ -269,6 +284,8 @@ final class AppDependencies {
       alprCameras: OverpassAlprService(client),
       parcelsAvailable: initial.parcelsAvailable,
     );
+    workspace.attach(model, county);
+    return model;
   }
 
   /// Binds the live catalogue search to [county], when its geography is known.

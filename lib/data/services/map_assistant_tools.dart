@@ -21,6 +21,7 @@ import 'package:extensions/ai.dart';
 import 'package:extensions/system.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/data/services/census_service.dart';
+import 'package:riverside_atlas/data/services/household_education.dart';
 import 'package:riverside_atlas/data/services/focused_gis_discovery.dart';
 import 'package:riverside_atlas/data/services/map_layer_tools.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
@@ -40,6 +41,7 @@ const assistantAddressLimit = 60;
 List<AITool> buildMapTools({
   required MapWorkspace workspace,
   required CensusService census,
+  HouseholdEducationService? education,
   FocusedGisDiscovery? discovery,
 }) => [
   _describeMap(workspace, discovery),
@@ -49,6 +51,33 @@ List<AITool> buildMapTools({
   if (discovery != null) _discoverAreaData(workspace, discovery),
   _listAddresses(workspace),
   _areaDemographics(workspace, census),
+  if (education != null)
+    AIFunctionFactory.create(
+      name: 'rank_householder_education',
+      description:
+          "Rank the top five census tracts in a US county by estimated households whose householder has a bachelor's degree or higher. Uses ACS B25013, returns counts and 90% margins. Tracts approximate neighborhoods. Supply countyFips for a named county or omit to use the selected county.",
+      parametersSchema: const {
+        'type': 'object',
+        'properties': {
+          'countyFips': {
+            'type': 'string',
+            'description': 'Five-digit US county FIPS code.',
+          },
+        },
+      },
+      callback: (args, {CancellationToken? cancellationToken}) async {
+        if (!workspace.requireViewModel.overlaysAvailable) {
+          return {'status': 'offline'};
+        }
+        try {
+          return (await education.rank(
+            args['countyFips'] as String? ?? workspace.requireCounty.fips,
+          )).toJson();
+        } on Object {
+          return {'status': 'unavailable', 'source': educationLayerUrl};
+        }
+      },
+    ),
   _describeSelection(workspace),
 ];
 
@@ -97,7 +126,9 @@ AIFunction _describeMap(
       'selectedParcelApn': model.selectedParcel?.apn,
       'mapCapabilities': describeMapCapabilities(workspace),
       if (discovery != null)
-        'dataDiscovery': await discovery.inspect(workspace),
+        'dataDiscovery':
+            await (workspace.requireViewModel.scanSources?.call() ??
+                discovery.inspect(workspace)),
     };
   },
 );
@@ -159,7 +190,9 @@ AIFunction _drawArea(
       'status': selection?.status.name,
       'addressesFound': selection?.count ?? 0,
       if (discovery != null)
-        'dataDiscovery': await discovery.inspect(workspace),
+        'dataDiscovery':
+            await (workspace.requireViewModel.scanSources?.call() ??
+                discovery.inspect(workspace)),
       if (selection?.truncated ?? false)
         'note':
             'The address source returned as many rows as it was asked for, '
@@ -206,6 +239,10 @@ AIFunction _discoverAreaData(
     },
   },
   callback: (arguments, {CancellationToken? cancellationToken}) =>
+      workspace.requireViewModel.scanSources?.call(
+        sourceUrl: arguments['sourceUrl'] as String?,
+        fieldOffset: (arguments['fieldOffset'] as num?)?.toInt() ?? 0,
+      ) ??
       discovery.inspect(
         workspace,
         sourceUrl: arguments['sourceUrl'] as String?,
