@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import 'assistant_composer.dart';
+
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:riverside_atlas/domain/models/assistant_settings.dart';
@@ -148,7 +150,10 @@ class _AssistantPanelState extends State<AssistantPanel>
     }
   }
 
-  void _send() {
+  String? _allowedCloudProvider;
+  bool _askingPermission = false;
+
+  Future<void> _send() async {
     if (!widget.assistant.available ||
         widget.assistant.isThinking ||
         _dictation.listening ||
@@ -158,6 +163,39 @@ class _AssistantPanelState extends State<AssistantPanel>
     final text = _input.text.trim();
     if (text.isEmpty) {
       return;
+    }
+    final settings = widget.assistant.settings;
+    final recipient = settings == null
+        ? null
+        : settings.provider == AssistantProvider.apple
+        ? (settings.appleCloud ? 'Apple Private Cloud Compute' : null)
+        : settings.provider.label;
+    if (recipient != null && _allowedCloudProvider != recipient) {
+      if (_askingPermission) return;
+      _askingPermission = true;
+      final allowed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text('Share this chat with $recipient?'),
+          content: const Text(
+            'Questions and map context can include the area you are viewing, selected addresses and parcel numbers, GIS field names and Census estimates. Published owner values are excluded from automatic map context. This permission lasts while this panel is open.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Allow and send'),
+            ),
+          ],
+        ),
+      );
+      _askingPermission = false;
+      if (!mounted || allowed != true || widget.assistant.settings != settings)
+        return;
+      _allowedCloudProvider = recipient;
     }
     _composer.followLatest = true;
     _input.clear();
