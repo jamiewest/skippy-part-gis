@@ -89,7 +89,7 @@ void main() {
           ),
         );
         expect(area, isNotEmpty);
-        final owner = await DetectedOwnerSource(
+        final owner = await ArcGisParcelOwnerSource.detected(
           client,
           winner,
         ).lookupByApn(OwnerQuery.fromAddress(address, countyId: county.id));
@@ -99,9 +99,10 @@ void main() {
         );
       }
       if (winner.fields.ownerField != null && parcels.isNotEmpty) {
-        final owner = await DetectedOwnerSource(client, winner).lookupByApn(
-          OwnerQuery.fromParcel(parcels.first, countyId: county.id),
-        );
+        final owner = await ArcGisParcelOwnerSource.detected(client, winner)
+            .lookupByApn(
+              OwnerQuery.fromParcel(parcels.first, countyId: county.id),
+            );
         // ignore: avoid_print
         print('Owner: ${owner?.ownerName ?? 'no unambiguous published owner'}');
       }

@@ -12,6 +12,7 @@ class CompactSheet extends StatelessWidget {
     required this.onClose,
     required this.child,
     this.onBack,
+    this.onSettled,
   });
 
   final String title;
@@ -20,6 +21,7 @@ class CompactSheet extends StatelessWidget {
   final ValueChanged<double> onHeightChanged;
   final VoidCallback onClose;
   final VoidCallback? onBack;
+  final VoidCallback? onSettled;
   final Widget child;
 
   double get minimumHeight =>
@@ -29,6 +31,7 @@ class CompactSheet extends StatelessWidget {
     final stops = [minimumHeight, maximumHeight * .55, maximumHeight]..sort();
     stops.sort((a, b) => (a - height).abs().compareTo((b - height).abs()));
     onHeightChanged(stops.first);
+    onSettled?.call();
   }
 
   @override
@@ -77,11 +80,14 @@ class CompactSheet extends StatelessWidget {
                       tooltip: height >= maximumHeight - 1
                           ? 'Collapse sheet'
                           : 'Expand sheet',
-                      onPressed: () => onHeightChanged(
-                        height >= maximumHeight - 1
-                            ? minimumHeight
-                            : maximumHeight,
-                      ),
+                      onPressed: () {
+                        onHeightChanged(
+                          height >= maximumHeight - 1
+                              ? minimumHeight
+                              : maximumHeight,
+                        );
+                        onSettled?.call();
+                      },
                       icon: Icon(
                         height >= maximumHeight - 1
                             ? Icons.expand_more

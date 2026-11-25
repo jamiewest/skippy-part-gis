@@ -75,73 +75,12 @@ than offering an empty year list.
 
 ## 3. Owner names
 
-This is the part that differs most between counties. The plumbing is in place;
-what each county needs is a resolver.
-
-Implement `PropertyOwnerSource`
-(`lib/data/services/property_owner_source.dart`):
-
-```dart
-final class ExampleCountyOwnerService implements PropertyOwnerSource {
-  ExampleCountyOwnerService(this._client);
-
-  @override
-  Uri get sourceUri => Uri.https('assessor.example.gov', '/search');
-
-  @override
-  Future<PropertyOwnership?> lookupByApn(OwnerQuery query) async { ... }
-
-  @override
-  Future<PropertyOwnership?> lookupByAddress(OwnerQuery query) async { ... }
-}
-```
-
-Then set `ownerSource: ExampleCountyOwnerService.new` on the county's
-`CountySource`. That is the whole wiring step — `AppDependencies` picks it up
-and wraps it in the shared cache. Leave `ownerSource` unset when the county
-publishes nothing usable; the app then reports the lookup as unavailable
-instead of as a property with no owner on record.
-
-### What the resolver gets
-
-`OwnerQuery` (`lib/domain/models/owner_query.dart`) is the county-neutral
-request. It carries the parcel number and the address components the GIS layer
-published, already flattened out of `Address` and `Parcel`. Resolvers never
-touch the GIS models.
-
-Useful members: `normalizedApn` for searching and comparing, `hasStreetAddress`
-to bail out early when a street search is impossible, and `cacheKey`, which the
-repository owns — a resolver should not need it.
-
-Note the asymmetry: a parcel selection carries only its parcel number, because
-`Parcel` models situs as a single string and `OwnerQuery.fromParcel` does not
-try to split it. That is a limit of this app, not of the data — Riverside's
-parcel layer separately publishes `STREET_NUMBER`, `STREET_PREDIRECTION`,
-`STREET_NAME`, `STREET_TYPE`, `UNIT_NUMBER`, and `ZIP_CODE`, none of which this
-app requests, while San Bernardino's publishes no situs at all. A county whose
-parcels carry no usable parcel number would leave a resolver nothing to search
-on from a parcel click. If you hit that, widen `Parcel` and read the county's
-split situs fields in its `ArcGisFeatureMapper` — not in the resolver.
-
-### What to reuse
-
-There is deliberately **no** base class to extend. Riverside searches, then
-reads a second detail page; the next county may answer in one request, or gate
-its search behind a form. A shared shape guessed from one sample would be worse
-than none. Reuse comes from helpers you call:
-
-- `situsMatchesQuery(situs, query)` — confirms a returned row really is the
-  requested property. County search endpoints match loosely and will happily
-  answer a house number on the wrong street.
-- `selectOwnerCandidate(candidates, preferredApn:)` — narrows a result list to
-  one unambiguous row, or `null`. Naming the wrong owner is worse than naming
-  none.
-- `OwnerCandidate` — a search row before its owner detail is read. `recordKey`
-  is opaque and county-specific.
-- `digitsOnly`, `normalizeForMatching`, `matchTokens`, `decodeHtmlEntities` in
-  `lib/core/text_matching.dart`.
-
-`riverside_property_owner_service.dart` is the worked example.
+Inspect the public GIS layer schema and a sample of parcel records. When the
+publisher exposes a usable owner-name field, map it in a `ParcelFieldMap`
+and supply an `ArcGisParcelOwnerSource` for that layer. The St. Louis city and
+county configurations in `county_source.dart` show examples. Leave
+`ownerSource` unset for a layer with missing or redacted owner attributes.
+Property selection can still show its address, parcel identifier and other facts.
 
 ### The situs fallback comes free
 
@@ -165,28 +104,18 @@ The two are not interchangeable and the map renders them differently.
 
 ### Caching
 
-`CachedPropertyOwnerRepository` handles freshness, negative caching, and
-offline fallback for every county. Results are keyed
-`us:ca:<county-id>:apn:<digits>`, falling back to
-`us:ca:<county-id>:<subject>:<feature-id>` when the county publishes no parcel
-number. Because the key is parcel-based, clicking an address and then its
-parcel reuses one saved lookup.
-
-**This format is an on-disk contract.** Changing it silently orphans every row
-in an installed database. `test/owner_query_test.dart` pins the exact strings.
+Address and parcel selections share a cache key when their parcel IDs match.
+A lookup reads cached results only for the current layer URL, including when
+the layer is offline. The property card labels cached names as saved locally.
 
 ## 4. Legal and licensing
 
 Record what the county actually permits in the README. Owner names are public
 record in some counties and redacted in others.
 
-Check the parcel layer before assuming a resolver is needed: a county may
-publish owner names straight into its GIS, in which case the mapper reads them
-and no `ownerSource` is required. San Bernardino has an `OwnerName` field, but
-every one of its 839,806 rows holds the literal string
-`Protected Per CA Gov Code 7928.205` rather than a name, so a resolver is the
-only route there. Verify by counting rows that do not carry the redaction
-string, not by eyeballing a sample.
+Check whether an advertised owner field actually contains names. For example,
+San Bernardino publishes a protection notice in its owner column. Atlas treats
+that value as unpublished.
 
 Note redistribution terms before shipping snapshots.
 

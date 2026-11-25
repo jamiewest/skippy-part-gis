@@ -101,6 +101,12 @@ final class ActiveOverlay {
   /// Why this overlay is not drawing, when it is not.
   String? message;
 
+  /// Image tiles the server failed to draw since this overlay was switched on.
+  ///
+  /// A server-rendered layer has no features to count, so failed tiles are
+  /// the only sign it is not drawing.
+  int tileErrors = 0;
+
   /// Sub-layers of this service that are not being drawn.
   ///
   /// A county map service can carry sixty layers and only the first few are
@@ -118,6 +124,32 @@ final class ActiveOverlay {
         : null;
   }
 
+  /// Whether this overlay is still fetching what it will draw.
+  bool get isBusy =>
+      status == OverlayStatus.resolving || status == OverlayStatus.loading;
+
+  /// One line saying what this overlay is doing on the map right now.
+  ///
+  /// Shown beside the layer wherever it is listed, so switching one on can be
+  /// checked without closing the list to look at the map.
+  String get statusLabel => switch (status) {
+    OverlayStatus.resolving => 'Connecting\u2026',
+    OverlayStatus.loading => 'Loading what is in view\u2026',
+    OverlayStatus.ready when isImagery => 'On the map, drawn by its server',
+    OverlayStatus.ready =>
+      message ??
+          [
+            features.length == 1
+                ? '1 feature in view'
+                : '${_formatCount(features.length)} features in view',
+            if (droppedSubLayers > 0)
+              'first ${featureQueries.length} of '
+                  '${featureQueries.length + droppedSubLayers} layers',
+          ].join(' \u00b7 '),
+    OverlayStatus.empty => message ?? 'Nothing in view here.',
+    OverlayStatus.failed => message ?? 'This layer could not be read.',
+  };
+
   /// Stable key.
   String get id => service.id;
 
@@ -126,3 +158,8 @@ final class ActiveOverlay {
       service.render == OverlayRender.exportImage ||
       service.render == OverlayRender.imageServer;
 }
+
+String _formatCount(int value) => '$value'.replaceAllMapped(
+  RegExp(r'(\d)(?=(\d{3})+$)'),
+  (match) => '${match[1]},',
+);

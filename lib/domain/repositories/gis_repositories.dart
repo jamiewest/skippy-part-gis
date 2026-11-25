@@ -9,7 +9,6 @@ import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
 import 'package:riverside_atlas/domain/models/us_place.dart';
 
 /// Read access to address points.
@@ -146,18 +145,4 @@ abstract interface class OverlayFeatureRepository {
 abstract interface class ImageryCatalogRepository {
   /// Lists imagery intersecting [coverage], newest capture first.
   Future<List<ImageryLayer>> list({GeoBounds? coverage});
-}
-
-/// Persistent access to completed California unclaimed-property checks.
-abstract interface class UnclaimedPropertyRepository {
-  /// Returns a still-fresh result for [query], when one was saved.
-  Future<UnclaimedPropertySearchResult?> findSaved(
-    UnclaimedPropertyQuery query,
-  );
-
-  /// Saves a completed result so selecting the property does not recheck it.
-  Future<void> save(UnclaimedPropertySearchResult result);
-
-  /// Removes the saved value so the owner can be checked again.
-  Future<void> remove(UnclaimedPropertyQuery query);
 }

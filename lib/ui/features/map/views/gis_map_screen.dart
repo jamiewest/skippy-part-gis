@@ -1,5 +1,6 @@
 import 'package:riverside_atlas/ui/features/map/widgets/route_builder_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_map_layer.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,8 +11,6 @@ import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/app/theme.dart';
 import 'package:riverside_atlas/data/services/arcgis_image_tile_provider.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
-import 'package:riverside_atlas/ui/features/map/widgets/claimit_search_panel.dart';
 import 'package:riverside_atlas/domain/models/alpr_camera.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
@@ -63,13 +62,8 @@ const _selectionCardWidth = 360.0;
 
 @immutable
 class _WebSearchRequest {
-  const _WebSearchRequest({
-    required this.query,
-    required this.searchSubject,
-    this.claimItQuery,
-  });
+  const _WebSearchRequest({required this.query, required this.searchSubject});
 
-  final UnclaimedPropertyQuery? claimItQuery;
   final String query;
   final String searchSubject;
 }
@@ -79,14 +73,6 @@ Widget _buildWebSearchPanel(
   GoogleSearchViewBuilder? webViewBuilder,
   VoidCallback onClose,
 ) {
-  if (request.claimItQuery case final query?) {
-    return ClaimItSearchPanel(
-      key: ValueKey(request),
-      query: query,
-      onClose: onClose,
-      webViewBuilder: webViewBuilder,
-    );
-  }
   if (webViewBuilder == null) {
     return GoogleSearchPanel(
       key: ValueKey(request),
@@ -209,7 +195,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (WorkspaceLayout.isCompact(constraints.biggest)) {
-          return _workspace();
+          return _workspace(phone: true);
         }
         final panelWidth = math.min(400.0, constraints.maxWidth * 0.4);
         return Stack(
@@ -254,7 +240,8 @@ class _GisMapScreenState extends State<GisMapScreen> {
     if (assistant == null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      WorkspaceLayout.route(
+        context,
         builder: (context) => Scaffold(
           body: SafeArea(
             child: ListenableBuilder(
@@ -278,7 +265,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
     );
   }
 
-  Widget _workspace() {
+  Widget _workspace({bool phone = false}) {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
@@ -335,9 +322,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                 // A narrow workspace on a large screen is one sharing the
                 // screen with docked chat, which is already open.
                 return _CompactWorkspace(
-                  onAssistant:
-                      widget.assistant == null ||
-                          !WorkspaceLayout.compactOf(context)
+                  onAssistant: widget.assistant == null || !phone
                       ? null
                       : _openPhoneAssistant,
                   viewModel: widget.viewModel,
@@ -451,6 +436,7 @@ class _DesktopWorkspace extends StatelessWidget {
                 SizedBox(
                   width: paneWidth,
                   child: _ControlPane(
+                    mapController: mapController,
                     viewModel: viewModel,
                     countySelection: countySelection,
                     searchController: searchController,
@@ -571,6 +557,7 @@ class _TabletWorkspace extends StatelessWidget {
                     SizedBox(
                       width: paneWidth,
                       child: _ControlPane(
+                        mapController: mapController,
                         viewModel: viewModel,
                         countySelection: countySelection,
                         searchController: searchController,
@@ -699,9 +686,10 @@ class _WebSearchSideSheet extends StatelessWidget {
   }
 }
 
-class _ControlPane extends StatelessWidget {
+class _ControlPane extends StatefulWidget {
   const _ControlPane({
     required this.viewModel,
+    required this.mapController,
     required this.countySelection,
     required this.searchController,
     required this.searchFocus,
@@ -710,6 +698,7 @@ class _ControlPane extends StatelessWidget {
   });
 
   final GisMapViewModel viewModel;
+  final MapController mapController;
   final CountySelection? countySelection;
   final TextEditingController searchController;
   final FocusNode searchFocus;
@@ -723,8 +712,25 @@ class _ControlPane extends StatelessWidget {
   final bool dense;
 
   @override
+  State<_ControlPane> createState() => _ControlPaneState();
+}
+
+class _ControlPaneState extends State<_ControlPane> {
+  /// Whether the layer catalogue has taken over the pane.
+  ///
+  /// The catalogue opens here rather than as a sheet over the map: switching
+  /// a layer on is only worth something if the map it lands on stays in
+  /// view. As a sheet it covered nine tenths of the map, and every layer
+  /// meant closing it to look and reopening it to try the next.
+  bool _catalogOpen = false;
+
+  void _setCatalogOpen(bool open) => setState(() => _catalogOpen = open);
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final viewModel = widget.viewModel;
+    final dense = widget.dense;
     return ColoredBox(
       color: scheme.surface,
       child: Column(
@@ -737,40 +743,57 @@ class _ControlPane extends StatelessWidget {
             child: _BrandHeader(
               mode: viewModel.mode,
               countyName: viewModel.countyName,
-              countySelection: countySelection,
+              countySelection: widget.countySelection,
               canSwitchCounty: !viewModel.snapshotStatus.isImporting,
               dense: dense,
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: _SearchField(
-              controller: searchController,
-              focusNode: searchFocus,
-              viewModel: viewModel,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: _PaneBody(
-                // Keyed by the rectangle itself, not by whether there is one,
-                // so a second area drawn while the first is listed replaces
-                // the list rather than pouring new rows into it at the old
-                // scroll position.
-                key: ValueKey((
-                  viewModel.searchResults.isNotEmpty,
-                  viewModel.areaSelection?.bounds.west,
-                  viewModel.areaSelection?.bounds.south,
-                  viewModel.areaSelection?.bounds.east,
-                  viewModel.areaSelection?.bounds.north,
-                )),
+          if (_catalogOpen)
+            Expanded(
+              // The pane paints its colour with a ColoredBox, which would
+              // hide the list's ink; the catalogue's rows need a Material.
+              child: Material(
+                type: MaterialType.transparency,
+                child: LayerCatalogSheet(
+                  key: const Key('pane-layer-catalog'),
+                  viewModel: viewModel,
+                  onClose: () => _setCatalogOpen(false),
+                ),
+              ),
+            )
+          else ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: _SearchField(
+                controller: widget.searchController,
+                focusNode: widget.searchFocus,
                 viewModel: viewModel,
-                onAddressSelected: onAddressSelected,
               ),
             ),
-          ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: _PaneBody(
+                  mapController: widget.mapController,
+                  // Keyed by the rectangle itself, not by whether there is one,
+                  // so a second area drawn while the first is listed replaces
+                  // the list rather than pouring new rows into it at the old
+                  // scroll position.
+                  key: ValueKey((
+                    viewModel.searchResults.isNotEmpty,
+                    viewModel.areaSelection?.bounds.west,
+                    viewModel.areaSelection?.bounds.south,
+                    viewModel.areaSelection?.bounds.east,
+                    viewModel.areaSelection?.bounds.north,
+                  )),
+                  viewModel: viewModel,
+                  onAddressSelected: widget.onAddressSelected,
+                  onOpenCatalog: () => _setCatalogOpen(true),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -922,12 +945,16 @@ class _SearchField extends StatelessWidget {
 class _PaneBody extends StatelessWidget {
   const _PaneBody({
     required this.viewModel,
+    required this.mapController,
     required this.onAddressSelected,
+    this.onOpenCatalog,
     super.key,
   });
 
   final GisMapViewModel viewModel;
+  final MapController mapController;
   final ValueChanged<Address> onAddressSelected;
+  final VoidCallback? onOpenCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -949,7 +976,11 @@ class _PaneBody extends StatelessWidget {
         onAddressSelected: onAddressSelected,
       );
     }
-    return _ToolsContent(viewModel: viewModel);
+    return _ToolsContent(
+      mapController: mapController,
+      viewModel: viewModel,
+      onOpenCatalog: onOpenCatalog,
+    );
   }
 }
 
@@ -1009,13 +1040,22 @@ class _SearchResults extends StatelessWidget {
 }
 
 class _ToolsContent extends StatelessWidget {
-  const _ToolsContent({required this.viewModel});
+  const _ToolsContent({
+    required this.viewModel,
+    required this.mapController,
+    this.onOpenCatalog,
+  });
 
   final GisMapViewModel viewModel;
+  final MapController mapController;
+  final VoidCallback? onOpenCatalog;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
+      // Keeps the scroll position while the layer catalogue has the pane, so
+      // coming back from it lands on the card that opened it.
+      key: const PageStorageKey('pane-tools'),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
       children: [
         _SectionLabel(label: 'DATA SOURCE', icon: Icons.storage_outlined),
@@ -1075,19 +1115,10 @@ class _ToolsContent extends StatelessWidget {
                     : null,
               ),
               const Divider(height: 1, indent: 58),
-              _LayerSwitch(
-                key: const Key('parcel-layer-switch'),
-                icon: Icons.grid_4x4_outlined,
+              _ParcelLayerSwitch(
+                viewModel: viewModel,
+                mapController: mapController,
                 title: 'Parcel boundaries',
-                subtitle: viewModel.parcelsAvailable
-                    ? (viewModel.parcelSourceLabel == null
-                          ? 'Property facts from the assessor layer'
-                          : 'From ${viewModel.parcelSourceLabel}')
-                    : 'No public parcel layer covers this county',
-                value: viewModel.parcelsVisible,
-                onChanged: viewModel.parcelsAvailable
-                    ? viewModel.setParcelsVisible
-                    : null,
               ),
               const Divider(height: 1, indent: 58),
               _LayerSwitch(
@@ -1121,7 +1152,7 @@ class _ToolsContent extends StatelessWidget {
             icon: Icons.layers_outlined,
           ),
           const SizedBox(height: 10),
-          _CatalogCard(viewModel: viewModel),
+          _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog),
         ],
         if (viewModel.imageryAvailable) ...[
           const SizedBox(height: 24),
@@ -1186,9 +1217,12 @@ String _catalogSummary(
 /// a county publishes hundreds of services, and the control pane is for the
 /// handful of layers the app understands.
 class _CatalogCard extends StatefulWidget {
-  const _CatalogCard({required this.viewModel});
+  const _CatalogCard({required this.viewModel, this.onOpen});
 
   final GisMapViewModel viewModel;
+
+  /// Opens the catalogue beside the map. Null pushes it as a sheet.
+  final VoidCallback? onOpen;
 
   @override
   State<_CatalogCard> createState() => _CatalogCardState();
@@ -1247,15 +1281,17 @@ class _CatalogCardState extends State<_CatalogCard> {
             ),
             subtitle: Text(_catalogSummary(viewModel, localCount, wideCount)),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              showDragHandle: true,
-              builder: (context) => FractionallySizedBox(
-                heightFactor: 0.9,
-                child: LayerCatalogSheet(viewModel: viewModel),
-              ),
-            ),
+            onTap:
+                widget.onOpen ??
+                () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (context) => FractionallySizedBox(
+                    heightFactor: 0.9,
+                    child: LayerCatalogSheet(viewModel: viewModel),
+                  ),
+                ),
           ),
           if (active.isNotEmpty)
             Padding(
@@ -1266,15 +1302,12 @@ class _CatalogCardState extends State<_CatalogCard> {
                 children: [
                   for (final overlay in active)
                     InputChip(
-                      avatar: Icon(
-                        Icons.circle,
-                        size: 12,
-                        color: overlay.color,
-                      ),
+                      avatar: _OverlayChipIcon(overlay: overlay),
                       label: Text(
                         overlay.service.title,
                         style: theme.textTheme.labelSmall,
                       ),
+                      tooltip: overlay.statusLabel,
                       onDeleted: () => viewModel.toggleOverlay(overlay.service),
                     ),
                 ],
@@ -1283,6 +1316,38 @@ class _CatalogCardState extends State<_CatalogCard> {
         ],
       ),
     );
+  }
+}
+
+/// An active layer's colour, or what is keeping it from drawing.
+class _OverlayChipIcon extends StatelessWidget {
+  const _OverlayChipIcon({required this.overlay});
+
+  final ActiveOverlay overlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return switch (overlay.status) {
+      OverlayStatus.resolving || OverlayStatus.loading => SizedBox.square(
+        dimension: 12,
+        child: CircularProgressIndicator(
+          strokeWidth: 1.6,
+          color: overlay.color,
+        ),
+      ),
+      OverlayStatus.failed => Icon(
+        Icons.error_outline,
+        size: 14,
+        color: scheme.error,
+      ),
+      OverlayStatus.empty => Icon(
+        Icons.visibility_off_outlined,
+        size: 14,
+        color: scheme.tertiary,
+      ),
+      OverlayStatus.ready => Icon(Icons.circle, size: 12, color: overlay.color),
+    };
   }
 }
 
@@ -1417,6 +1482,43 @@ class _SectionLabel extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ParcelLayerSwitch extends StatelessWidget {
+  const _ParcelLayerSwitch({
+    required this.viewModel,
+    required this.mapController,
+    required this.title,
+  });
+
+  final GisMapViewModel viewModel;
+  final MapController mapController;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final source = viewModel.parcelSourceLabel;
+    return _LayerSwitch(
+      key: const Key('parcel-layer-switch'),
+      icon: Icons.grid_4x4_outlined,
+      title: title,
+      subtitle: !viewModel.parcelsAvailable
+          ? 'No public parcel layer covers this county'
+          : source == null
+          ? 'Tap a parcel to see property details'
+          : 'From $source',
+      value: viewModel.parcelsVisible,
+      onChanged: viewModel.parcelsAvailable
+          ? (enabled) {
+              final camera = mapController.camera;
+              if (enabled && camera.zoom < parcelMinimumZoom) {
+                mapController.move(camera.center, parcelMinimumZoom);
+              }
+              viewModel.setParcelsVisible(enabled);
+            }
+          : null,
     );
   }
 }
@@ -1640,9 +1742,11 @@ class _SelectionCard extends StatelessWidget {
     required this.viewModel,
     required this.onWebSearch,
     this.compact = false,
+    this.onAssistant,
   });
 
   final bool compact;
+  final VoidCallback? onAssistant;
 
   final GisMapViewModel viewModel;
   final ValueChanged<_WebSearchRequest> onWebSearch;
@@ -1679,11 +1783,13 @@ class _SelectionCard extends StatelessWidget {
       parcel: parcel,
       ownership: viewModel.propertyOwnership,
       ownerLookupStatus: viewModel.ownerLookupStatus,
-      unclaimedProperty: viewModel.unclaimedPropertyResult,
     );
     final theme = Theme.of(context);
     return Card(
-      elevation: 5,
+      elevation: compact ? 0 : 5,
+      margin: compact ? EdgeInsets.zero : null,
+      color: compact ? theme.colorScheme.surface : null,
+      shape: compact ? const RoundedRectangleBorder() : null,
       shadowColor: Colors.black.withValues(alpha: 0.15),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
@@ -1692,16 +1798,17 @@ class _SelectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  backgroundColor: theme.colorScheme.primaryContainer,
-                  child: Icon(
-                    address != null
-                        ? Icons.home_work_outlined
-                        : Icons.grid_4x4_outlined,
-                    color: theme.colorScheme.onPrimaryContainer,
+                if (!compact)
+                  CircleAvatar(
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    child: Icon(
+                      address != null
+                          ? Icons.home_work_outlined
+                          : Icons.grid_4x4_outlined,
+                      color: theme.colorScheme.onPrimaryContainer,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
+                if (!compact) const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     address?.fullAddress ??
@@ -1749,9 +1856,30 @@ class _SelectionCard extends StatelessWidget {
                 'APN ${parcel?.apn ?? address?.apn ?? "Not provided"}',
                 style: theme.textTheme.bodyMedium,
               ),
+              if (viewModel.propertyOwners != null)
+                Text(
+                  viewModel.propertyOwnership?.ownerName ??
+                      switch (viewModel.ownerLookupStatus) {
+                        OwnerLookupStatus.loading => 'Looking up owner…',
+                        OwnerLookupStatus.unavailable =>
+                          'Owner lookup unavailable',
+                        OwnerLookupStatus.notFound =>
+                          'No published GIS owner match',
+                        _ => 'Owner not provided',
+                      },
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
               Wrap(
                 spacing: 8,
                 children: [
+                  if (onAssistant != null)
+                    TextButton.icon(
+                      onPressed: onAssistant,
+                      icon: const Icon(Icons.auto_awesome_outlined),
+                      label: const Text('Ask AI'),
+                    ),
                   if (clipboardText != null) ...[
                     _CopyButton(
                       key: const Key('copy-selection-button'),
@@ -1792,8 +1920,8 @@ class _SelectionCard extends StatelessWidget {
               ),
               if (address.unit.isNotEmpty)
                 _DetailRow(label: 'UNIT', value: address.unit),
-              _OwnerDetailRow(viewModel: viewModel, onWebSearch: onWebSearch),
-              _UnclaimedPropertyDetail(viewModel: viewModel),
+              if (viewModel.propertyOwners != null)
+                _OwnerDetailRow(viewModel: viewModel),
               _ApnDetailRow(
                 label: 'PARCEL',
                 apn: address.apn,
@@ -1814,8 +1942,8 @@ class _SelectionCard extends StatelessWidget {
               ),
             ],
             if (parcel != null) ...[
-              _OwnerDetailRow(viewModel: viewModel, onWebSearch: onWebSearch),
-              _UnclaimedPropertyDetail(viewModel: viewModel),
+              if (viewModel.propertyOwners != null)
+                _OwnerDetailRow(viewModel: viewModel),
               _ApnDetailRow(label: 'APN', apn: parcel.apn),
               if (parcel.situsAddress.isEmpty &&
                   viewModel.resolvedSitus != null) ...[
@@ -1871,10 +1999,9 @@ class _SelectionCard extends StatelessWidget {
 }
 
 class _OwnerDetailRow extends StatelessWidget {
-  const _OwnerDetailRow({required this.viewModel, required this.onWebSearch});
+  const _OwnerDetailRow({required this.viewModel});
 
   final GisMapViewModel viewModel;
-  final ValueChanged<_WebSearchRequest> onWebSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -1922,50 +2049,13 @@ class _OwnerDetailRow extends StatelessWidget {
                         style: theme.textTheme.bodyMedium,
                       ),
                       if (ownership case final owner?
-                          when owner.ownerName.isNotEmpty) ...[
+                          when owner.ownerName.isNotEmpty)
                         _CopyButton(
                           key: const Key('copy-owner-button'),
                           tooltip: 'Copy owner name',
                           text: owner.ownerName,
                           confirmation: 'Owner name copied',
                         ),
-                        _GoogleSearchButton(
-                          key: const Key('google-owner-search-button'),
-                          tooltip: 'Search this owner name on Google',
-                          onPressed: () => onWebSearch(
-                            _WebSearchRequest(
-                              query: owner.ownerName,
-                              searchSubject: 'Owner name',
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          key: const Key('claimit-owner-search-button'),
-                          tooltip:
-                              'Search this owner name on California ClaimIt',
-                          visualDensity: VisualDensity.compact,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 48,
-                            height: 48,
-                          ),
-                          padding: const EdgeInsets.all(6),
-                          icon: const Icon(
-                            Icons.account_balance_outlined,
-                            size: 18,
-                          ),
-                          onPressed: () => onWebSearch(
-                            _WebSearchRequest(
-                              query: owner.ownerName,
-                              searchSubject: 'Owner name',
-                              claimItQuery: UnclaimedPropertyQuery.fromOwner(
-                                ownerName: owner.ownerName,
-                                city: '',
-                                zipCode: '',
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 2),
@@ -1978,12 +2068,11 @@ class _OwnerDetailRow extends StatelessWidget {
                   ),
                 ],
               ),
-              OwnerLookupStatus.notFound => _OwnerLookupMessage(
-                message: 'No exact public owner-record match',
-                onRetry: viewModel.retryOwnerLookup,
+              OwnerLookupStatus.notFound => const Text(
+                'No published GIS owner match',
               ),
               OwnerLookupStatus.unavailable => _OwnerLookupMessage(
-                message: 'County owner lookup unavailable',
+                message: 'GIS owner data unavailable',
                 onRetry: viewModel.retryOwnerLookup,
               ),
               OwnerLookupStatus.idle => const Text('Not requested'),
@@ -2045,30 +2134,6 @@ class _GoogleSearchButton extends StatelessWidget {
       constraints: const BoxConstraints.tightFor(width: 48, height: 48),
       padding: const EdgeInsets.all(6),
       icon: const Icon(Icons.travel_explore_outlined, size: 18),
-    );
-  }
-}
-
-/// Reports a saved California unclaimed-property check inline with the other
-/// property details.
-///
-/// The check itself is a stored public record. Nothing here opens the state
-/// website: when a saved result exists its content is written into this row,
-/// and when none exists the row is omitted.
-class _UnclaimedPropertyDetail extends StatelessWidget {
-  const _UnclaimedPropertyDetail({required this.viewModel});
-
-  final GisMapViewModel viewModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final result = viewModel.unclaimedPropertyResult;
-    if (result == null) {
-      return const SizedBox.shrink();
-    }
-    return _DetailRow(
-      label: 'UNCLAIMED',
-      value: unclaimedPropertySummary(result),
     );
   }
 }
@@ -2374,17 +2439,22 @@ class _MapSurface extends StatelessWidget {
             onTap: (_, point) => _handleTap(point),
             // A drag draws the rectangle while the area tool is armed, so the
             // gestures that would move the map underneath it are off.
+            // Keep north up in every mode so swipes and pinches cannot rotate
+            // the map accidentally.
             interactionOptions: viewModel.routing?.dragging == true
                 ? const InteractionOptions(flags: InteractiveFlag.none)
                 : viewModel.areaSelectMode
                 ? const InteractionOptions(
                     flags:
                         InteractiveFlag.all &
+                        ~InteractiveFlag.rotate &
                         ~InteractiveFlag.drag &
                         ~InteractiveFlag.flingAnimation &
                         ~InteractiveFlag.pinchMove,
                   )
-                : const InteractionOptions(),
+                : const InteractionOptions(
+                    flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                  ),
           ),
           children: [
             if (enableBaseMap && viewModel.selectedImagery == null)
@@ -2421,6 +2491,8 @@ class _MapSurface extends StatelessWidget {
                     userAgentPackageName: 'com.skippy.riversideAtlas',
                     maxNativeZoom: 20,
                     evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
+                    errorTileCallback: (_, _, _) =>
+                        viewModel.reportOverlayTileError(overlay),
                   ),
                 )
               else ...[
@@ -2514,15 +2586,15 @@ class _MapSurface extends StatelessWidget {
                 options: MarkerClusterLayerOptions(
                   maxZoom: 17,
                   maxClusterRadius: 50,
-                  size: const Size(44, 44),
+                  size: const Size(48, 48),
                   padding: const EdgeInsets.all(36),
                   markers: viewModel.addresses
                       .map(
                         (address) => Marker(
                           key: Key('address-marker-${address.sourceId}'),
                           point: address.position,
-                          width: 38,
-                          height: 38,
+                          width: 48,
+                          height: 48,
                           child: _AddressMarker(
                             stateCode: viewModel.stateCode,
                             address: address,
@@ -2660,6 +2732,22 @@ class _MapSurface extends StatelessWidget {
                     icon: const Icon(Icons.satellite_alt_outlined, size: 18),
                     label: '${imagery.year} aerial imagery',
                   ),
+                if (_overlayActivity(viewModel.activeOverlays) case (
+                  final busy,
+                  final label,
+                )) ...[
+                  const SizedBox(height: 8),
+                  _StatusPill(
+                    key: const Key('overlay-activity-pill'),
+                    icon: busy
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.layers_clear_outlined, size: 18),
+                    label: label,
+                  ),
+                ],
                 if (viewModel.alprMessage case final message?) ...[
                   const SizedBox(height: 8),
                   _StatusPill(
@@ -3158,8 +3246,40 @@ class _AreaResultsPill extends StatelessWidget {
   }
 }
 
+/// What the switched-on layers are doing, when it is worth a line on the map.
+///
+/// Loading comes first, because it is what somebody who just switched a
+/// layer on is waiting for. A layer drawing normally says nothing: the map
+/// is the answer. A layer with nothing to show, or one that failed, says so,
+/// so an unchanged map is never mistaken for a layer still on its way.
+(bool, String)? _overlayActivity(List<ActiveOverlay> overlays) {
+  final busy = overlays.where((overlay) => overlay.isBusy).toList();
+  if (busy.isNotEmpty) {
+    return (
+      true,
+      busy.length == 1
+          ? 'Loading ${busy.single.service.title}\u2026'
+          : 'Loading ${busy.length} layers\u2026',
+    );
+  }
+  final quiet = [
+    for (final overlay in overlays)
+      if (overlay.status == OverlayStatus.failed ||
+          overlay.status == OverlayStatus.empty)
+        overlay,
+  ];
+  if (quiet.isEmpty) {
+    return null;
+  }
+  if (quiet.length == 1) {
+    final overlay = quiet.single;
+    return (false, '${overlay.service.title}: ${overlay.statusLabel}');
+  }
+  return (false, '${quiet.length} layers are not drawing here');
+}
+
 class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.icon, required this.label});
+  const _StatusPill({required this.icon, required this.label, super.key});
 
   final Widget icon;
   final String label;
@@ -3178,7 +3298,14 @@ class _StatusPill extends StatelessWidget {
           children: [
             icon,
             const SizedBox(width: 8),
-            Text(label, style: theme.textTheme.labelLarge),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge,
+              ),
+            ),
           ],
         ),
       ),

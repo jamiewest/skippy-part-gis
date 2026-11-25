@@ -3,7 +3,6 @@ import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
 import 'package:riverside_atlas/ui/features/map/property_clipboard_text.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 
@@ -41,7 +40,6 @@ void main() {
           parcel: null,
           ownership: null,
           ownerLookupStatus: OwnerLookupStatus.idle,
-          unclaimedProperty: null,
         ),
         isNull,
       );
@@ -55,7 +53,6 @@ void main() {
           parcel: null,
           ownership: _ownership,
           ownerLookupStatus: OwnerLookupStatus.found,
-          unclaimedProperty: null,
         ),
         'ADDRESS: 3641 6TH ST\n'
         'LOCATION: RIVERSIDE, CA 92501\n'
@@ -75,7 +72,6 @@ void main() {
           parcel: _parcel,
           ownership: _ownership,
           ownerLookupStatus: OwnerLookupStatus.found,
-          unclaimedProperty: null,
         ),
         'ADDRESS: 3641 6TH ST\n'
         'LOCATION: RIVERSIDE, CA 92501\n'
@@ -106,41 +102,11 @@ void main() {
           parcel: parcel,
           ownership: null,
           ownerLookupStatus: OwnerLookupStatus.unavailable,
-          unclaimedProperty: null,
         ),
         'LOCATION: HESPERIA, CA\n'
         'APN: 0405121030000\n'
         'LAND USE: Single Family Residential\n'
         'SOURCE: San Bernardino County Assessor',
-      );
-    });
-
-    test('reports a saved unclaimed-property check alongside the owner', () {
-      final text = propertyClipboardText(
-        countyName: 'Riverside County',
-        address: _address,
-        parcel: null,
-        ownership: _ownership,
-        ownerLookupStatus: OwnerLookupStatus.found,
-        unclaimedProperty: UnclaimedPropertySearchResult(
-          query: UnclaimedPropertyQuery.fromOwner(
-            ownerName: 'MISSION INN RIVERSIDE',
-            city: 'RIVERSIDE',
-            zipCode: '92501',
-          ),
-          found: true,
-          resultCount: 2,
-          checkedAt: DateTime(2026, 7, 24),
-          sourceUri: Uri.parse('https://claimit.ca.gov/'),
-        ),
-      );
-
-      expect(
-        text,
-        contains(
-          'UNCLAIMED: Possible match • 2 records returned • exact owner '
-          'match reported • California ClaimIt checked 2026-07-24',
-        ),
       );
     });
 
@@ -151,7 +117,6 @@ void main() {
         parcel: null,
         ownership: _ownership,
         ownerLookupStatus: OwnerLookupStatus.loading,
-        unclaimedProperty: null,
       );
 
       expect(text, isNot(contains('OWNER')));

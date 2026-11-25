@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:riverside_atlas/data/services/arcgis_json.dart';
 import 'package:riverside_atlas/data/services/county_source.dart';
@@ -93,8 +94,8 @@ final class DetectedParcelSource {
   CountyLayers toCountyLayers() => CountyLayers(
     addressQuery: query,
     parcelQuery: query,
-    addressFields: fields.outFields,
-    parcelFields: fields.outFields,
+    addressFields: fields.mapFields,
+    parcelFields: fields.mapFields,
     addressSearchField: fields.fullAddressField ?? fields.fields['street']!,
     addressNumberField: fields.fullAddressField == null
         ? fields.fields['number']
@@ -165,25 +166,46 @@ final class DetectedParcelMapper implements ArcGisFeatureMapper {
 }
 
 /// Public owner attributes on a verified ArcGIS parcel layer.
-final class DetectedOwnerSource implements PropertyOwnerSource {
-  const DetectedOwnerSource(this.client, this.source);
+final class ArcGisParcelOwnerSource implements PropertyOwnerSource {
+  const ArcGisParcelOwnerSource(
+    this.client, {
+    required this.queryUri,
+    required this.fields,
+    this.countyWhere = '1=1',
+    this.spatialParameters = const {},
+  });
+
+  factory ArcGisParcelOwnerSource.detected(
+    http.Client client,
+    DetectedParcelSource source,
+  ) => ArcGisParcelOwnerSource(
+    client,
+    queryUri: source.query,
+    fields: source.fields,
+    countyWhere: source.countyWhere,
+    spatialParameters: source.spatialParameters,
+  );
   final http.Client client;
-  final DetectedParcelSource source;
+  final Uri queryUri;
+  final ParcelFieldMap fields;
+  final String countyWhere;
+  final Map<String, String> spatialParameters;
   @override
   Uri get sourceUri =>
-      Uri.parse(source.query.toString().replaceFirst(RegExp(r'/query$'), ''));
+      Uri.parse(queryUri.toString().replaceFirst(RegExp(r'/query$'), ''));
   @override
-  Future<PropertyOwnership?> lookupByApn(OwnerQuery query) => _lookup(
-    "${source.fields.apnField} = '${_quote(query.apn)}'",
-    query,
-    false,
-  );
+  Future<PropertyOwnership?> lookupByApn(OwnerQuery query) {
+    if (query.apn.trim().isEmpty) return Future.value();
+    return _lookup("${fields.apnField} = '${_quote(query.apn)}'", query, false);
+  }
+
   @override
   Future<PropertyOwnership?> lookupByAddress(OwnerQuery query) {
+    // Both map features originate from this parcel row, even for address taps.
+    if (query.apn.trim().isNotEmpty) return lookupByApn(query);
     if (!query.hasStreetAddress) return Future.value();
-    final field =
-        source.fields.fullAddressField ?? source.fields.fields['street']!;
-    final prefix = source.fields.fullAddressField == null
+    final field = fields.fullAddressField ?? fields.fields['street']!;
+    final prefix = fields.fullAddressField == null
         ? query.streetName
         : '${query.houseNumber} ${query.streetName}';
     // User punctuation cannot become LIKE wildcards.
@@ -198,12 +220,12 @@ final class DetectedOwnerSource implements PropertyOwnerSource {
   ) async {
     final response = await client
         .get(
-          source.query.replace(
+          queryUri.replace(
             queryParameters: {
               'f': 'json',
-              'where': '(${source.countyWhere}) AND ($where)',
-              ...source.spatialParameters,
-              'outFields': source.fields.outFields,
+              'where': '($countyWhere) AND ($where)',
+              ...spatialParameters,
+              'outFields': fields.outFields,
               'returnGeometry': 'false',
               'resultRecordCount': '250',
             },
@@ -221,16 +243,16 @@ final class DetectedOwnerSource implements PropertyOwnerSource {
       json,
     ).map((f) => arcGisObject(f['attributes'])).toList();
     String situs(Map<String, Object?> row) => [
-      source.fields.address(row),
-      source.fields.value(row, 'city'),
-      source.fields.value(row, 'zip'),
+      fields.address(row),
+      fields.value(row, 'city'),
+      fields.value(row, 'zip'),
     ].where((v) => v.isNotEmpty).join(', ');
     final candidates = <OwnerCandidate>[];
     for (var i = 0; i < rows.length; i++) {
       if (addressMatch && !situsMatchesQuery(situs(rows[i]), query)) continue;
       candidates.add(
         OwnerCandidate(
-          parcelId: source.fields.value(rows[i], 'apn'),
+          parcelId: fields.value(rows[i], 'apn'),
           recordKey: '$i',
           situs: situs(rows[i]),
         ),
@@ -238,10 +260,11 @@ final class DetectedOwnerSource implements PropertyOwnerSource {
     }
     final selected = selectOwnerCandidate(candidates, preferredApn: query.apn);
     if (selected == null) return null;
-    final name = source.fields.value(
-      rows[int.parse(selected.recordKey)],
-      'owner',
-    );
+    final row = rows[int.parse(selected.recordKey)];
+    final name = ['owner', 'ownerLine2']
+        .map((role) => publishedOwnerName(row[fields.fields[role]]))
+        .whereType<String>()
+        .join(' ');
     if (name.isEmpty) return null;
     return PropertyOwnership(
       ownerName: name,

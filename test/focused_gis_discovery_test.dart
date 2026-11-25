@@ -183,12 +183,9 @@ void main() {
       expect(finding['parcelOutlineCandidate'], true);
       expect(finding['sourceUrl'], '$_root/Records/MapServer/0');
       final owners = finding['ownerCandidates'] as List;
-      expect(owners.map((o) => (o as Map)['value']), [
-        'Example Family Trust',
-        'Jane Example',
-      ]);
+      expect(owners.map((o) => (o as Map)['value']), ['Example Family Trust']);
       expect(owners.first['parcelIds'], {'P_ID': '123-456'});
-      expect(owners.last['confidence'], contains('ambiguous'));
+      expect(owners.single['confidence'], 'owner-labelled field');
       expect(workspace.requireViewModel.activeOverlays, isEmpty);
       expect(workspace.requireViewModel.parcelsAvailable, false);
       final query = requests.last.queryParameters;

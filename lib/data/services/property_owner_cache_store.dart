@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/data/services/property_owner_source.dart';
 import 'package:drift/drift.dart';
 import 'package:riverside_atlas/data/database/app_database.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
@@ -20,8 +21,11 @@ final class PropertyOwnerCacheStore {
   final AppDatabase database;
 
   /// Reads a result only while its refresh window remains valid.
-  Future<CachedPropertyOwnerResult?> readFresh(String propertyKey) async {
-    final row = await _read(propertyKey);
+  Future<CachedPropertyOwnerResult?> readFresh(
+    String propertyKey,
+    Uri source,
+  ) async {
+    final row = await _read(propertyKey, source);
     if (row == null || !row.expiresAt.isAfter(DateTime.now().toUtc())) {
       return null;
     }
@@ -29,24 +33,31 @@ final class PropertyOwnerCacheStore {
   }
 
   /// Reads a result even when it is due for a source refresh.
-  Future<CachedPropertyOwnerResult?> readAny(String propertyKey) async {
-    final row = await _read(propertyKey);
+  Future<CachedPropertyOwnerResult?> readAny(
+    String propertyKey,
+    Uri source,
+  ) async {
+    final row = await _read(propertyKey, source);
     return row == null ? null : _result(row);
   }
 
-  Future<PropertyOwnerCacheRow?> _read(String propertyKey) {
-    return (database.select(database.propertyOwnerCache)
-          ..where((entry) => entry.propertyKey.equals(propertyKey)))
+  Future<PropertyOwnerCacheRow?> _read(String propertyKey, Uri source) {
+    return (database.select(database.propertyOwnerCache)..where(
+          (entry) =>
+              entry.propertyKey.equals(propertyKey) &
+              entry.sourceUrl.equals(source.toString()),
+        ))
         .getSingleOrNull();
   }
 
   CachedPropertyOwnerResult _result(PropertyOwnerCacheRow row) {
-    if (row.status != 'found' || row.ownerName == null) {
+    final name = publishedOwnerName(row.ownerName);
+    if (row.status != 'found' || name == null) {
       return const CachedPropertyOwnerResult(ownership: null);
     }
     return CachedPropertyOwnerResult(
       ownership: PropertyOwnership(
-        ownerName: row.ownerName!,
+        ownerName: name,
         parcelId: row.parcelId,
         matchedAddress: row.matchedAddress,
         sourceUri: Uri.parse(row.sourceUrl),

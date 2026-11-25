@@ -30,6 +30,12 @@ final class ParcelFieldMap {
   String? get ownerField => fields['owner'];
   String? get countyScopeField => fields['county'];
   String get outFields => {...fields.values, ...addressCandidates}.join(',');
+
+  /// Columns used to draw or download features. Ownership is queried separately.
+  String get mapFields => {
+    for (final entry in fields.entries)
+      if (entry.key != 'owner' && entry.key != 'ownerLine2') entry.value,
+  }.join(',');
   Map<String, Object?> toJson() => {
     'fields': fields,
     'addressCandidates': addressCandidates,
@@ -41,7 +47,7 @@ final class ParcelFieldMap {
   String value(Map<String, Object?> row, String role) =>
       row[fields[role]]?.toString().trim() ?? '';
   String address(Map<String, Object?> row) => fullAddressField != null
-      ? value(row, 'address')
+      ? value(row, 'address').replaceAll(RegExp(r'\s+'), ' ')
       : [
           'number',
           'prefix',

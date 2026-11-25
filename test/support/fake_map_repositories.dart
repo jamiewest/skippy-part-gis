@@ -13,7 +13,6 @@ import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
 import 'package:riverside_atlas/domain/models/snapshot_status.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 
@@ -54,7 +53,6 @@ GisMapViewModel buildFakeMapViewModel({
     boundaries: SilentBoundaryRepository(),
     snapshotManager: SilentSnapshotController(available: snapshotAvailable),
     propertyOwners: const SilentPropertyOwnerRepository(),
-    unclaimedProperties: const SilentUnclaimedPropertyRepository(),
     situsAddresses: const SilentSitusAddressRepository(),
     alprCameras: alprCameras ?? const SilentAlprCameraRepository(),
     overlayFeatures: overlayFeatures ?? const SilentOverlayFeatureRepository(),
@@ -124,24 +122,6 @@ final class SilentPropertyOwnerRepository implements PropertyOwnerRepository {
 
   @override
   Future<PropertyOwnership?> refreshParcel(Parcel parcel) async => null;
-}
-
-/// An unclaimed-property store that never has a saved result.
-final class SilentUnclaimedPropertyRepository
-    implements UnclaimedPropertyRepository {
-  /// Creates the empty store.
-  const SilentUnclaimedPropertyRepository();
-
-  @override
-  Future<UnclaimedPropertySearchResult?> findSaved(
-    UnclaimedPropertyQuery query,
-  ) async => null;
-
-  @override
-  Future<void> save(UnclaimedPropertySearchResult result) async {}
-
-  @override
-  Future<void> remove(UnclaimedPropertyQuery query) async {}
 }
 
 /// A situs resolver that never has an address.

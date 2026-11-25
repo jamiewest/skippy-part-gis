@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:riverside_atlas/data/services/property_owner_source.dart';
 import 'package:http/http.dart' as http;
 import 'package:riverside_atlas/data/services/arcgis_json.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
@@ -263,18 +264,6 @@ final class FocusedGisDiscovery {
         .where((f) => _ownerField(f))
         .map((f) => '${f['name']}')
         .toList();
-    final genericNames = fields
-        .where(
-          (f) =>
-              [
-                'name',
-                'fullname',
-                'legalname',
-              ].contains(_key('${f['name']}')) ||
-              ['name', 'fullname', 'legalname'].contains(_key('${f['alias']}')),
-        )
-        .map((f) => '${f['name']}')
-        .toList();
     final visibleFields = fields.skip(fieldOffset).take(24).toList();
     final nextField = fieldOffset + visibleFields.length;
     final result = <String, Object?>{
@@ -349,15 +338,13 @@ final class FocusedGisDiscovery {
           : null,
       'ownerCandidates': [
         for (final row in rows)
-          for (final field in {...owners, ...genericNames})
-            if (_nameValue(arcGisObject(row['attributes'])[field])
+          for (final field in owners)
+            if (publishedOwnerName(arcGisObject(row['attributes'])[field])
                 case final value?)
               {
                 'field': field,
-                'value': value,
-                'confidence': owners.contains(field)
-                    ? 'owner-labelled field'
-                    : 'ambiguous name field; may not be an owner',
+                'value': _shortValue(value),
+                'confidence': 'owner-labelled field',
                 'parcelIds': {
                   for (final id in parcelFields)
                     id: arcGisObject(row['attributes'])[id],
@@ -440,23 +427,9 @@ bool _ownerField(Map f) => [f['name'], f['alias']].any((v) {
     return false;
   }
   return RegExp(
-    r'^(owner(s|name)?[0-9]*|owner(first|last|full)name|ownernm[0-9]*|ownname[0-9]*|taxpayer(name)?[0-9]*|taxownername|deedholder|proprietor|vestedowner)$',
+    r'^(owner(s|name)?[0-9]*|owner(first|last|full)name|ownernm[0-9]*|ownname[0-9]*|taxownername|deedholder|proprietor|vestedowner)$',
   ).hasMatch(key);
 });
-String? _nameValue(Object? value) {
-  if (value is! String) return null;
-  final text = value.trim();
-  if (text.isEmpty ||
-      !RegExp(r'[A-Za-z\u00c0-\uffff]').hasMatch(text) ||
-      RegExp(
-        r'^(null|none|n/?a|unknown|not available|redacted|withheld|confidential|private|exempt)$',
-        caseSensitive: false,
-      ).hasMatch(text)) {
-    return null;
-  }
-  return _shortValue(text) as String;
-}
-
 Object? _shortValue(Object? value) => value is String && value.length > 200
     ? '${value.substring(0, 200)}…'
     : value;

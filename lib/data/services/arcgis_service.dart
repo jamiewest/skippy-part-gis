@@ -105,6 +105,9 @@ final class ArcGisService {
         prefix = parts[2]!;
       }
     }
+    if (_layers.paddedAddressSearch) {
+      prefix = prefix.replaceAll(' ', ' %');
+    }
     final matcher = _layers.uppercaseAddressSearch ? 'UPPER($field)' : field;
     final json = await _post(_layers.addressQuery, {
       'where': _and(

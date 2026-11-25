@@ -92,7 +92,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           _selection = selection;
           if (selection != null) {
             _surface = _PhoneSurface.property;
-            _fraction = .32;
+            _fraction = .4;
             WidgetsBinding.instance.addPostFrameCallback(
               (_) => _revealSelection(),
             );
@@ -142,7 +142,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   double get _headerHeight => 60.0 + _textGrowth * 20;
 
   void _revealSelection() {
-    if (!mounted) return;
+    if (!mounted || _fraction > .8) return;
     final camera = widget.mapController.camera;
     final point =
         model.selectedAddress?.position ??
@@ -173,7 +173,8 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
 
   Future<void> _search() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      WorkspaceLayout.route(
+        context,
         builder: (context) => Scaffold(
           appBar: AppBar(title: const Text('Search addresses')),
           body: SafeArea(
@@ -227,7 +228,8 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
 
   void _web(_WebSearchRequest request) {
     Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      WorkspaceLayout.route(
+        context,
         builder: (context) => Scaffold(
           body: SafeArea(
             child: _buildWebSearchPanel(
@@ -250,6 +252,8 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   @override
   Widget build(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomChrome = keyboard > 0 ? keyboard : safe.bottom + _barHeight;
     final drawing = model.areaSelectMode || _draft != null;
     final picking = model.routing?.pickingStop != null;
     final barHeight = _barHeight;
@@ -271,11 +275,11 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           builder: (context, constraints) {
             final maxSheet = math.max(
               0.0,
-              constraints.maxHeight - safe.top - safe.bottom - barHeight - 12,
+              constraints.maxHeight - safe.top - bottomChrome - 12,
             );
             final showSheet = _surface != null && !drawing && !picking;
             final height = showSheet
-                ? (maxSheet * _fraction)
+                ? (maxSheet * (keyboard > 0 ? 1 : _fraction))
                       .clamp(math.min(170.0, maxSheet), maxSheet)
                       .toDouble()
                 : 0.0;
@@ -284,7 +288,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
               safe.left,
               safe.top + headerHeight,
               safe.right,
-              safe.bottom + barHeight + height,
+              bottomChrome + height,
             );
             return Stack(
               children: [
@@ -348,7 +352,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                   Positioned(
                     left: safe.left,
                     right: safe.right,
-                    bottom: safe.bottom + barHeight,
+                    bottom: bottomChrome,
                     child: CompactSheet(
                       title: _title,
                       height: height,
@@ -356,6 +360,16 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                       onHeightChanged: (value) =>
                           setState(() => _fraction = value / maxSheet),
                       onClose: _close,
+                      onSettled: () =>
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted) return;
+                            if (_surface == _PhoneSurface.property) {
+                              _revealSelection();
+                            }
+                            if (_surface == _PhoneSurface.route) {
+                              model.routing?.fit();
+                            }
+                          }),
                       onBack:
                           (_surface == _PhoneSurface.catalog ||
                               _surface == _PhoneSurface.layerDetail)
@@ -364,7 +378,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                       child: PageStorage(bucket: _storage, child: _content()),
                     ),
                   ),
-                if (!drawing && !picking)
+                if (!drawing && !picking && keyboard == 0)
                   Positioned(
                     left: 0,
                     right: 0,
@@ -525,13 +539,12 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
       key: const PageStorageKey('property'),
       padding: const EdgeInsets.all(8),
       children: [
-        if (widget.onAssistant != null)
-          TextButton.icon(
-            onPressed: widget.onAssistant,
-            icon: const Icon(Icons.auto_awesome_outlined),
-            label: const Text('Ask AI about this property'),
-          ),
-        _SelectionCard(viewModel: model, onWebSearch: _web, compact: true),
+        _SelectionCard(
+          viewModel: model,
+          onWebSearch: _web,
+          compact: true,
+          onAssistant: widget.onAssistant,
+        ),
       ],
     ),
     _PhoneSurface.results =>
@@ -550,7 +563,14 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
       near: () => widget.mapController.camera.center,
     ),
     _PhoneSurface.more => ListView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
+        if (model.selectedAddress != null || model.selectedParcel != null)
+          ListTile(
+            leading: const Icon(Icons.home_work_outlined),
+            title: const Text('Selected property'),
+            onTap: () => _show(_PhoneSurface.property),
+          ),
         ListTile(
           leading: const Icon(Icons.draw_outlined),
           title: const Text('Draw an area'),
@@ -574,7 +594,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
       children: [
         _CoverageNotice(
           message:
-              'Download the visible area or the county for offline parcel and address access. Online layers and AI still need a connection.',
+              'Download the visible area or the county for offline parcel and address access. Basemap tiles and online layers are not included.',
         ),
         _SnapshotCard(viewModel: model),
         SegmentedButton<DataMode>(
@@ -604,9 +624,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     // Read the live entry: opacity changes replace the overlay object.
     final chosen = _activeOverlay;
     final overlay =
-        model.activeOverlays
-            .where((o) => o.id == chosen?.id)
-            .firstOrNull ??
+        model.activeOverlays.where((o) => o.id == chosen?.id).firstOrNull ??
         chosen;
     if (overlay == null) {
       return const Center(child: Text('Choose a layer to see its details.'));
@@ -631,7 +649,8 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
               ? (value) => model.setOverlayOpacity(overlay, value)
               : null,
         ),
-        if (overlay.notice != null) Text(overlay.notice!),
+        if (model.isOverlayActive(overlay.service))
+          OverlayStatusLine(overlay: overlay),
         const SizedBox(height: 16),
         const Text('Source'),
         SelectableText(overlay.service.uri.toString()),
@@ -651,6 +670,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
 
   Widget _layers() => ListView(
     key: const PageStorageKey('phone-layers'),
+    padding: const EdgeInsets.symmetric(vertical: 8),
     children: [
       if (model.activeOverlays.isNotEmpty) ...[
         const ListTile(title: Text('Active layers')),
@@ -658,7 +678,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           ListTile(
             key: ValueKey('active-layer-${overlay.id}'),
             title: Text(overlay.service.title),
-            subtitle: Text('${(overlay.opacity * 100).round()}% opacity'),
+            subtitle: OverlayStatusLine(overlay: overlay),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
               _activeOverlay = overlay;
@@ -666,21 +686,20 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
             },
           ),
       ],
+      if (model.coverageMessage case final message?)
+        _CoverageNotice(message: message),
       _LayerSwitch(
         key: const Key('address-layer-switch'),
         icon: Icons.location_on_outlined,
         title: 'Addresses',
         subtitle: 'Address points',
         value: model.addressesVisible,
-        onChanged: model.setAddressesVisible,
+        onChanged: model.parcelsAvailable ? model.setAddressesVisible : null,
       ),
-      _LayerSwitch(
-        key: const Key('parcel-layer-switch'),
-        icon: Icons.grid_4x4_outlined,
+      _ParcelLayerSwitch(
+        viewModel: model,
+        mapController: widget.mapController,
         title: 'Parcels',
-        subtitle: 'Property boundaries',
-        value: model.parcelsVisible,
-        onChanged: model.setParcelsVisible,
       ),
       _LayerSwitch(
         key: const Key('alpr-layer-switch'),

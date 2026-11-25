@@ -3,13 +3,14 @@ import 'package:riverside_atlas/data/services/route_geocoding_service.dart';
 import 'package:riverside_atlas/data/services/route_camera_service.dart';
 import 'package:riverside_atlas/domain/services/route_planner.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/route_view_model.dart';
+
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:riverside_atlas/data/services/parcel_layer_inspector.dart';
 import 'package:riverside_atlas/data/services/parcel_source_store.dart';
 import 'package:riverside_atlas/data/services/detected_parcel_source.dart';
 import 'package:riverside_atlas/domain/repositories/county_data_sources.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:riverside_atlas/data/database/app_database.dart';
 import 'package:riverside_atlas/data/repositories/gis_repository_implementations.dart';
@@ -22,7 +23,6 @@ import 'package:riverside_atlas/data/services/overpass_alpr_service.dart';
 import 'package:riverside_atlas/data/services/portal_discovery_service.dart';
 import 'package:riverside_atlas/data/services/property_owner_cache_store.dart';
 import 'package:riverside_atlas/data/services/snapshot_manager.dart';
-import 'package:riverside_atlas/data/services/unclaimed_property_cache_store.dart';
 import 'package:riverside_atlas/data/services/us_geography.g.dart';
 import 'package:riverside_atlas/domain/models/us_place.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
@@ -166,7 +166,8 @@ final class AppDependencies {
       final token = ++revision;
       final cached = await parcelSources.load(county.id);
       if (token != revision) return;
-      if (cached != null) {
+      if (cached != null &&
+          (cached.origin == 'manual' || !county.hasParcelCoverage)) {
         yield dataSourcesFor(county.withDetectedParcels(cached));
         if (cached.origin == 'manual' || !cached.expired) return;
       }
@@ -258,7 +259,6 @@ final class AppDependencies {
         await parcelSources.forget(county.id);
         return initial;
       },
-      unclaimedProperties: UnclaimedPropertyCacheStore(database),
       imageryCatalog: county.imageryCatalog?.call(client),
       layerCatalog: catalog,
       overlayFeatures: OverlayFeatureService(client),
@@ -308,27 +308,12 @@ final class AppDependencies {
     await database.close();
   }
 
-  /// Owner access for [county], or a stub when it publishes no owner names.
-  ///
-  /// Adding a county's owner lookup is a matter of giving its [CountySource] an
-  /// `ownerSource`; no wiring here names a county.
-  ///
-  /// Configured HTML owner sources are county sites read directly rather than
-  /// APIs, and do not send `Access-Control-Allow-Origin`, so a browser blocks the
-  /// request before it is sent. The web build reports owners as unavailable
-  /// instead of firing a request that is guaranteed to fail. Routing an owner
-  /// source through a same-origin proxy is what would lift this. Detected
-  /// ArcGIS owner attributes use the public API and are enabled on the web.
-  PropertyOwnerRepository _propertyOwners(CountySource county) {
-    final ownerSource = kIsWeb && county.detectedParcels == null
-        ? null
-        : county.ownerSource;
-    if (ownerSource == null) {
-      return UnavailablePropertyOwnerRepository(county.displayName);
-    }
+  PropertyOwnerRepository? _propertyOwners(CountySource county) {
+    final ownerSource = county.ownerSource?.call(client);
+    if (ownerSource == null) return null;
     return CachedPropertyOwnerRepository(
       countyId: _dataKey(county),
-      service: ownerSource(client),
+      service: ownerSource,
       cache: PropertyOwnerCacheStore(database),
     );
   }

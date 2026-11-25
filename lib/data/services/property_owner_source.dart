@@ -3,15 +3,7 @@ import 'package:riverside_atlas/core/text_matching.dart';
 import 'package:riverside_atlas/domain/models/owner_query.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
 
-/// One county's public source for current property-owner names.
-///
-/// Counties publish owners through unrelated systems — a tax-collector search,
-/// an assessor portal, a records request — so each county writes its own
-/// implementation and only the request and result shapes are shared. There is
-/// deliberately no shared base class: the request and response shape of the
-/// next county's site is unknown until it is read, and a template that does
-/// not fit is worse than none. Reuse comes from the helpers below, which an
-/// implementation calls rather than inherits.
+/// An owner-name field on a public GIS layer.
 ///
 /// A `null` result and a thrown error mean different things and the map
 /// reports them differently. Return `null` when the source answered but had no
@@ -31,11 +23,25 @@ abstract interface class PropertyOwnerSource {
   Future<PropertyOwnership?> lookupByAddress(OwnerQuery query);
 }
 
-/// One row a county search returned, before its owner detail is read.
-///
-/// County searches answer with a list before the owner is known, so every
-/// implementation narrows that list to a single row through
-/// [selectOwnerCandidate] and only then spends a request on the detail page.
+/// Returns usable text from an owner-name attribute, including stored GIS values.
+String? publishedOwnerName(Object? value) {
+  if (value is! String) return null;
+  final name = value.trim();
+  if (!RegExp(r'\p{L}', unicode: true).hasMatch(name) ||
+      _unpublishedName.hasMatch(name)) {
+    return null;
+  }
+  return name;
+}
+
+final _unpublishedName = RegExp(
+  r'^(?:null|none|n/?a|unknown|not available|not provided|private|exempt|'
+  r'protected|confidential|redacted|withheld)$|'
+  r'^(?:protected|confidential|redacted|withheld) (?:per|by|under)\b',
+  caseSensitive: false,
+);
+
+/// A candidate row within a GIS layer response.
 @immutable
 final class OwnerCandidate {
   /// Creates a search result row.
@@ -48,10 +54,7 @@ final class OwnerCandidate {
   /// The parcel number as this county published it.
   final String parcelId;
 
-  /// The county's own key for the matching record's detail page.
-  ///
-  /// Opaque and county-specific: Riverside uses a tax-roll alternate key,
-  /// another county may use an account number or a row identifier.
+  /// Identifies one record in the layer's response.
   final String recordKey;
 
   /// The situs address the county published for the row.

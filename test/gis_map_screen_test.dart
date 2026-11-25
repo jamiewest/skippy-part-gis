@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:riverside_atlas/ui/features/map/widgets/claimit_search_panel.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +19,6 @@ import 'package:riverside_atlas/domain/models/imagery_layer.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/snapshot_status.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 import 'package:riverside_atlas/ui/features/map/views/gis_map_screen.dart';
@@ -296,6 +294,15 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('County map layers'), findsOneWidget);
     expect(find.text('parcels & assessor'), findsOneWidget);
+    // On a wide screen the catalogue takes over the pane rather than covering
+    // the map, so a layer switched on can be seen arriving.
+    expect(find.byKey(const Key('pane-layer-catalog')), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(find.byKey(const Key('close-layer-catalog')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pane-layer-catalog')), findsNothing);
+    expect(find.byKey(const Key('open-layer-catalog')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     viewModel.dispose();
@@ -359,6 +366,8 @@ void main() {
     await tester.tap(find.byKey(const Key('parcel-layer-switch')));
     await tester.pump();
     expect(viewModel.parcelsVisible, isTrue);
+    final map = tester.widget<FlutterMap>(find.byType(FlutterMap));
+    expect(map.mapController!.camera.zoom, parcelMinimumZoom);
 
     await tester.tap(find.byKey(const Key('address-layer-switch')));
     await tester.pump(const Duration(milliseconds: 400));
@@ -409,6 +418,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
+  testWidgets(
+    'selecting an address without a GIS owner field shows its parcel details',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final model = _viewModel(hasOwnerField: false);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AtlasTheme.light,
+          home: GisMapScreen(viewModel: model, enableBaseMap: false),
+        ),
+      );
+      model.selectAddress(_FakeAddressRepository.address);
+      await tester.pumpAndSettle();
+      expect(model.ownerLookupStatus, OwnerLookupStatus.idle);
+      expect(find.text('213191035'), findsOneWidget);
+      expect(find.text('OWNER'), findsNothing);
+      expect(find.byTooltip('Retry owner lookup'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      model.dispose();
+      await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
+
   testWidgets('parcel selection checks and shows its owner', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -428,7 +461,7 @@ void main() {
 
     expect(find.text('MISSION INN RIVERSIDE'), findsOneWidget);
     expect(find.text('213191035'), findsOneWidget);
-    expect(find.text('ca-riverside-ttc.publicaccessnow.com'), findsOneWidget);
+    expect(find.text('gis.example.gov'), findsOneWidget);
 
     expect(find.text('STREET'), findsOneWidget);
     expect(find.text('3641 6TH ST'), findsNWidgets(2));
@@ -491,7 +524,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('searches the selected address and owner in the side panel', (
+  testWidgets('searches the selected address in the side panel', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1400, 900));
@@ -517,11 +550,11 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('ca-riverside-ttc.publicaccessnow.com'), findsOneWidget);
+    expect(find.text('gis.example.gov'), findsOneWidget);
     expect(find.textContaining('saved locally'), findsNothing);
 
     await tester.tap(find.byKey(const Key('google-address-search-button')));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('google-search-panel')), findsOneWidget);
     expect(find.text('Address • 3641 6TH ST, RIVERSIDE, CA 92501'), findsOne);
@@ -531,79 +564,14 @@ void main() {
       '3641 6TH ST, RIVERSIDE, CA 92501',
     );
 
-    await tester.tap(find.byKey(const Key('google-owner-search-button')));
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(find.text('Owner name • MISSION INN RIVERSIDE'), findsOne);
-    expect(requestedUri?.queryParameters['q'], 'MISSION INN RIVERSIDE');
-
-    await tester.tap(find.byKey(const Key('claimit-owner-search-button')));
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(find.byKey(const Key('claimit-search-panel')), findsOneWidget);
-    expect(find.byKey(const Key('google-search-panel')), findsNothing);
-    expect(requestedUri.toString(), 'https://claimit.ca.gov/app/claim-search');
-    final claimIt = tester.widget<ClaimItSearchPanel>(
-      find.byType(ClaimItSearchPanel),
-    );
-    expect(claimIt.query.lastName, 'MISSION INN RIVERSIDE');
-    expect(claimIt.query.firstName, isEmpty);
-    expect(claimIt.query.city, isEmpty);
-    expect(claimIt.query.zipCode, isEmpty);
-
-    await tester.tap(find.byKey(const Key('google-owner-search-button')));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(const Key('claimit-search-panel')), findsNothing);
-    expect(requestedUri?.host, 'www.google.com');
-
     await tester.tap(find.byKey(const Key('close-google-search-panel')));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('google-search-panel')), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     viewModel.dispose();
     await tester.pump(const Duration(milliseconds: 300));
   });
-
-  for (final width in [420.0, 820.0]) {
-    testWidgets('opens and closes ClaimIt at width $width', (tester) async {
-      await tester.binding.setSurfaceSize(Size(width, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final viewModel = _viewModel();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AtlasTheme.light,
-          home: GisMapScreen(
-            viewModel: viewModel,
-            enableBaseMap: false,
-            googleSearchViewBuilder: (context, uri) => const SizedBox.expand(),
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(
-        find.byKey(const Key('claimit-owner-search-button')),
-        findsNothing,
-      );
-      viewModel.selectAddress(_FakeAddressRepository.address);
-      await tester.pump();
-      await tester.pump();
-      await tester.pumpAndSettle();
-      final claimIt = find.byKey(const Key('claimit-owner-search-button'));
-      await tester.ensureVisible(claimIt);
-      await tester.pumpAndSettle();
-      await tester.tap(claimIt);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('claimit-search-panel')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const Key('close-claimit-search-panel')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('claimit-search-panel')), findsNothing);
-      await tester.pumpWidget(const SizedBox.shrink());
-      viewModel.dispose();
-      await tester.pumpAndSettle();
-    });
-  }
 
   testWidgets('opens Google research full screen on a phone-width window', (
     tester,
@@ -717,53 +685,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(viewModel.selectedImagery?.year, 2020);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    viewModel.dispose();
-    await tester.pump(const Duration(milliseconds: 300));
-  });
-
-  testWidgets('writes a saved unclaimed-property check into the details', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1400, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final query = UnclaimedPropertyQuery.fromOwner(
-      ownerName: 'MISSION INN RIVERSIDE',
-      city: 'RIVERSIDE',
-      zipCode: '92501',
-    );
-    final viewModel = _viewModel(
-      savedUnclaimedProperty: UnclaimedPropertySearchResult(
-        query: query,
-        found: true,
-        resultCount: 2,
-        checkedAt: DateTime(2026, 7, 24, 12),
-        sourceUri: Uri.parse('https://claimit.ca.gov/app/claim-search'),
-        isSaved: true,
-      ),
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AtlasTheme.light,
-        home: GisMapScreen(viewModel: viewModel, enableBaseMap: false),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-    viewModel.selectAddress(_FakeAddressRepository.address);
-    await tester.pump();
-    await tester.pump();
-
-    expect(find.text('UNCLAIMED'), findsOneWidget);
-    expect(
-      find.text(
-        'Possible match • 2 records returned • exact owner match reported • '
-        'California ClaimIt checked 2026-07-24',
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Check ClaimIt'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     viewModel.dispose();
@@ -1830,7 +1751,7 @@ Future<void> _dragRectangle(
 }
 
 GisMapViewModel _viewModel({
-  UnclaimedPropertySearchResult? savedUnclaimedProperty,
+  bool hasOwnerField = true,
   bool importingSnapshot = false,
   String countyName = 'Riverside County',
   String stateCode = 'CA',
@@ -1855,10 +1776,7 @@ GisMapViewModel _viewModel({
     boundaries: _FakeBoundaryRepository(),
     portalDiscovery: portalDiscovery,
     snapshotManager: _FakeSnapshotController(importing: importingSnapshot),
-    propertyOwners: _FakePropertyOwnerRepository(),
-    unclaimedProperties: _FakeUnclaimedPropertyRepository(
-      savedUnclaimedProperty,
-    ),
+    propertyOwners: hasOwnerField ? _FakePropertyOwnerRepository() : null,
     imageryCatalog: withImagery ? _FakeImageryCatalogRepository() : null,
     overlayFeatures: _FakeOverlayFeatureRepository(),
     situsAddresses: _FakeSitusAddressRepository(resolvedSitus),
@@ -1928,32 +1846,6 @@ final class _FakeAlprCameraRepository implements AlprCameraRepository {
     int limit = 2000,
   }) async {
     return const [camera];
-  }
-}
-
-final class _FakeUnclaimedPropertyRepository
-    implements UnclaimedPropertyRepository {
-  _FakeUnclaimedPropertyRepository(this.saved);
-
-  UnclaimedPropertySearchResult? saved;
-
-  @override
-  Future<UnclaimedPropertySearchResult?> findSaved(
-    UnclaimedPropertyQuery query,
-  ) async {
-    return saved?.query.cacheKey == query.cacheKey ? saved : null;
-  }
-
-  @override
-  Future<void> remove(UnclaimedPropertyQuery query) async {
-    if (saved?.query.cacheKey == query.cacheKey) {
-      saved = null;
-    }
-  }
-
-  @override
-  Future<void> save(UnclaimedPropertySearchResult result) async {
-    saved = result;
   }
 }
 
@@ -2031,10 +1923,7 @@ final class _FakePropertyOwnerRepository implements PropertyOwnerRepository {
       ownerName: 'MISSION INN RIVERSIDE',
       parcelId: address.apn,
       matchedAddress: '3641 6TH ST RIVERSIDE CA 92501',
-      sourceUri: Uri.parse(
-        'https://ca-riverside-ttc.publicaccessnow.com/'
-        'AccountSearch/AccountSummary.aspx?p=${address.apn}',
-      ),
+      sourceUri: Uri.parse('https://gis.example.gov/Parcels/MapServer/0'),
       checkedAt: DateTime.utc(2026, 7, 24),
     );
   }
@@ -2045,10 +1934,7 @@ final class _FakePropertyOwnerRepository implements PropertyOwnerRepository {
       ownerName: 'MISSION INN RIVERSIDE',
       parcelId: parcel.apn,
       matchedAddress: parcel.situsAddress,
-      sourceUri: Uri.parse(
-        'https://ca-riverside-ttc.publicaccessnow.com/'
-        'AccountSearch/AccountSummary.aspx?p=${parcel.apn}',
-      ),
+      sourceUri: Uri.parse('https://gis.example.gov/Parcels/MapServer/0'),
       checkedAt: DateTime.utc(2026, 7, 24),
     );
   }

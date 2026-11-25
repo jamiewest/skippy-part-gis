@@ -146,38 +146,6 @@ final class CountyBoundaryRepository implements BoundaryRepository {
   }
 }
 
-/// Owner access for counties with no public owner-name source.
-///
-/// San Bernardino redacts every owner name in its published parcel layer
-/// under California Government Code 7928.205, so reporting the lookup as
-/// unavailable is more honest than reporting no match.
-final class UnavailablePropertyOwnerRepository
-    implements PropertyOwnerRepository {
-  /// Creates an owner repository that always reports being unavailable.
-  const UnavailablePropertyOwnerRepository(this.countyName);
-
-  /// County named in the failure message.
-  final String countyName;
-
-  @override
-  Future<PropertyOwnership?> lookupAddress(Address address) => _unavailable();
-
-  @override
-  Future<PropertyOwnership?> lookupParcel(Parcel parcel) => _unavailable();
-
-  @override
-  Future<PropertyOwnership?> refreshAddress(Address address) => _unavailable();
-
-  @override
-  Future<PropertyOwnership?> refreshParcel(Parcel parcel) => _unavailable();
-
-  Future<Never> _unavailable() {
-    return Future<Never>.error(
-      StateError('$countyName publishes no public owner names.'),
-    );
-  }
-}
-
 /// Owner access backed by the county site and a persistent SQLite cache.
 final class CachedPropertyOwnerRepository implements PropertyOwnerRepository {
   /// Creates cached owner access for the county named by [countyId].
@@ -224,7 +192,7 @@ final class CachedPropertyOwnerRepository implements PropertyOwnerRepository {
     OwnerQuery query,
     Future<PropertyOwnership?> Function() fetch,
   ) async {
-    final cached = await cache.readFresh(query.cacheKey);
+    final cached = await cache.readFresh(query.cacheKey, service.sourceUri);
     if (cached != null) {
       return cached.ownership;
     }
@@ -239,7 +207,7 @@ final class CachedPropertyOwnerRepository implements PropertyOwnerRepository {
     OwnerQuery query,
     Future<PropertyOwnership?> Function() fetch,
   ) async {
-    final prior = await cache.readAny(query.cacheKey);
+    final prior = await cache.readAny(query.cacheKey, service.sourceUri);
     try {
       final ownership = await fetch();
       await cache.save(query.cacheKey, ownership, sourceUri: service.sourceUri);

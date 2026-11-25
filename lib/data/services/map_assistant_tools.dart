@@ -332,10 +332,13 @@ AIFunction _describeSelection(
         'resolvedStreetAddress':
             '${situs.streetAddress}, ${situs.city} ${situs.zipCode}',
       'ownerLookup': model.ownerLookupStatus.name,
-      if (ownership != null) 'owner': ownership.ownerName,
-      if (!workspace.requireCounty.hasOwnerNames)
+      if (ownership != null) ...{
+        'owner': ownership.ownerName,
+        'ownerSource': ownership.sourceUri.toString(),
+      },
+      if (model.propertyOwners == null)
         'ownerNote':
-            'No configured owner lookup source. GIS discovery may find additional owner fields.',
+            'The active parcel source has no configured public GIS owner field.',
     };
   },
 );

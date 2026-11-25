@@ -137,6 +137,31 @@ final class GisPortal {
   /// This catalogue's [aliasKeyOf].
   String get aliasKey => aliasKeyOf(root);
 
+  /// A short name for the server, to tell one publisher's catalogues apart.
+  ///
+  /// Riverside County publishes from six roots: ArcGIS Online, its hosted
+  /// tiles, and three instances on its own servers. They are one source in
+  /// the panel, so each layer says which of them it came from. An instance
+  /// other than the default `arcgis` is named, because
+  /// `gis.countyofriverside.us` serves two different catalogues under
+  /// `/arcgis` and `/arcgis_mapping`.
+  String get serverLabel {
+    final name = host.toLowerCase();
+    if (name.endsWith('.arcgis.com')) {
+      if (name.startsWith('tiles')) {
+        return 'ArcGIS Online tiles';
+      }
+      if (name.startsWith('vectortile')) {
+        return 'ArcGIS Online vector tiles';
+      }
+      return 'ArcGIS Online';
+    }
+    final instance = uri.pathSegments.firstOrNull ?? '';
+    return instance.isEmpty || instance.toLowerCase() == 'arcgis'
+        ? host
+        : '$host/$instance';
+  }
+
   /// Whether this catalogue is worth offering while the map shows [viewport].
   ///
   /// Unmeasured and wide-area catalogues are always worth offering; a
@@ -155,6 +180,60 @@ final class GisPortal {
 
   @override
   String toString() => 'GisPortal($root)';
+}
+
+/// Every catalogue one publisher offers at one tier, listed as one source.
+///
+/// Publishers rarely keep everything on one server. Riverside County's layers
+/// are split across ArcGIS Online, hosted tiles, and three on-premises
+/// instances, and listing each root as its own "Riverside County" made the
+/// panel look like it held five copies of the same thing with different
+/// contents. Grouped, the user chooses a publisher, and each layer names the
+/// server it came from.
+///
+/// The tier is part of the identity. A partner that happens to share a
+/// county's name is still not the county, and merging the two would claim
+/// the county published the partner's data.
+@immutable
+final class PortalGroup {
+  /// Creates a group of [portals], all sharing a publisher and tier.
+  const PortalGroup({required this.portals});
+
+  /// The publisher's catalogue roots, in the order they were offered.
+  final List<GisPortal> portals;
+
+  /// The key two catalogues share when they belong in one group.
+  static String keyOf(GisPortal portal) =>
+      '${portal.tier.name}|${portal.publisher.trim().toLowerCase()}';
+
+  /// This group's [keyOf].
+  String get key => keyOf(portals.first);
+
+  /// Display name of the publishing organisation.
+  String get publisher => portals.first.publisher;
+
+  /// Whose catalogues these are.
+  PortalTier get tier => portals.first.tier;
+
+  /// Whether every catalogue here was found by live search.
+  bool get isDiscovered => portals.every((portal) => portal.isDiscovered);
+
+  /// Whether this publisher covers far more than the county being viewed.
+  bool get isWideArea => portals.first.isWideArea;
+
+  /// Each server's [GisPortal.serverLabel], once each.
+  List<String> get serverLabels =>
+      {for (final portal in portals) portal.serverLabel}.toList();
+
+  @override
+  bool operator ==(Object other) =>
+      other is PortalGroup && listEquals(other.portals, portals);
+
+  @override
+  int get hashCode => Object.hashAll(portals);
+
+  @override
+  String toString() => 'PortalGroup($publisher, ${portals.length} roots)';
 }
 
 /// One incorporated city's public catalogues and where they apply.

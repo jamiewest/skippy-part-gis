@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
+import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/layer_catalog_sheet.dart';
 
@@ -59,6 +63,102 @@ final class _FakeCatalog implements LayerCatalogRepository {
   @override
   void forget(GisPortal portal) {}
 }
+
+/// A catalogue listing exactly the services given for each root.
+final class _ListedCatalog implements LayerCatalogRepository {
+  _ListedCatalog(this.listing);
+
+  final Map<String, List<(String, String)>> listing;
+  final List<String> opened = [];
+
+  @override
+  Future<List<CatalogService>> listServices(GisPortal portal) async {
+    opened.add(portal.root);
+    return [
+      for (final (name, type)
+          in listing[portal.root] ?? const <(String, String)>[])
+        CatalogService(
+          portal: portal,
+          name: name,
+          type: type,
+          themes: const [],
+        ),
+    ];
+  }
+
+  @override
+  Future<Map<String, Object?>> describe(CatalogService service) async => {
+    'layers': [
+      {'id': 0, 'name': 'Layer'},
+    ],
+  };
+
+  @override
+  void forget(GisPortal portal) {}
+}
+
+/// Overlay features held back until the test lets them through.
+final class _GatedFeatures implements OverlayFeatureRepository {
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<List<OverlayFeature>> queryViewport(
+    Uri layerQuery,
+    GeoBounds bounds, {
+    int limit = 1200,
+  }) async {
+    await gate.future;
+    return const [
+      OverlayFeature(
+        rings: [],
+        paths: [],
+        points: [LatLng(33.85, -117.5)],
+        attributes: {},
+      ),
+      OverlayFeature(
+        rings: [],
+        paths: [],
+        points: [LatLng(33.86, -117.5)],
+        attributes: {},
+      ),
+    ];
+  }
+}
+
+const _hosted = GisPortal(
+  root: 'https://services1.arcgis.com/pWmBUdSlVpXStHU6/arcgis/rest/services',
+  publisher: 'Riverside County',
+  tier: PortalTier.countyPortal,
+  serviceCount: 1370,
+);
+
+const _mapping = GisPortal(
+  root: 'https://gis.countyofriverside.us/arcgis_mapping/rest/services',
+  publisher: 'Riverside County',
+  tier: PortalTier.countyPortal,
+  serviceCount: 66,
+);
+
+const _mirrorA = GisPortal(
+  root: 'https://gis1.countyofriverside.us/arcgis/rest/services',
+  publisher: 'Riverside County',
+  tier: PortalTier.countyPortal,
+  serviceCount: 48,
+);
+
+const _mirrorB = GisPortal(
+  root: 'https://gis.countyofriverside.us/arcgis/rest/services',
+  publisher: 'Riverside County',
+  tier: PortalTier.countyPortal,
+  serviceCount: 41,
+);
+
+const _vectorTiles = GisPortal(
+  root:
+      'https://vectortileservices1.arcgis.com/pWmBUdSlVpXStHU6/arcgis/rest/services',
+  publisher: 'Riverside County',
+  tier: PortalTier.countyPortal,
+);
 
 GisMapViewModel _viewModel({
   required LayerCatalogRepository catalog,
@@ -126,10 +226,12 @@ void main() {
 
     expect(catalog.opened, isNot(contains(_statewidePortal.root)));
 
-    await tester.tap(find.text('California State Geoportal'));
+    // State sources sit behind their own scope; choosing it opens the first.
+    await tester.tap(find.text('State (1)'));
     await tester.pump();
     await tester.pump();
 
+    expect(find.text('California State Geoportal'), findsOneWidget);
     expect(catalog.opened, contains(_statewidePortal.root));
   });
 
@@ -241,7 +343,10 @@ void main() {
     await _pump(tester, viewModel);
     await tester.pump();
 
-    expect(find.textContaining('gis.example.gov'), findsOneWidget);
+    expect(
+      find.textContaining('gis.example.gov catalogue could not be read'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('says so when a county has no catalogue at all', (tester) async {
@@ -306,5 +411,240 @@ void main() {
       find.widgetWithText(CheckboxListTile, 'Assessor Parcels'),
     );
     expect(tile.onChanged, isNull);
+  });
+
+  group('one publisher on several servers', () {
+    final catalog = _ListedCatalog({
+      _hosted.root: [('Alpha', 'FeatureServer')],
+      _mapping.root: [('Folder/Beta', 'MapServer')],
+      _mirrorA.root: [('Gamma', 'MapServer')],
+      _mirrorB.root: [('Gamma', 'MapServer'), ('Delta', 'MapServer')],
+    });
+
+    test('is one group, without the root the inventory counted empty', () {
+      final viewModel = buildFakeMapViewModel(
+        layerCatalog: catalog,
+        portals: const [_hosted, _mapping, _mirrorA, _mirrorB, _vectorTiles],
+      );
+      addTearDown(viewModel.dispose);
+
+      final groups = viewModel.portalGroups;
+
+      expect(groups, hasLength(1));
+      expect(groups.single.publisher, 'Riverside County');
+      expect(groups.single.portals, const [
+        _hosted,
+        _mapping,
+        _mirrorA,
+        _mirrorB,
+      ]);
+    });
+
+    test('a partner sharing the name stays a separate source', () {
+      const partner = GisPortal(
+        root: 'https://services9.arcgis.com/other/arcgis/rest/services',
+        publisher: 'Riverside County',
+        tier: PortalTier.partner,
+        origin: PortalOrigin.discovered,
+      );
+      final viewModel = buildFakeMapViewModel(
+        layerCatalog: catalog,
+        portals: const [_hosted, partner],
+      );
+      addTearDown(viewModel.dispose);
+
+      expect(viewModel.portalGroups, hasLength(2));
+    });
+
+    testWidgets('two sources sharing a name are labelled by tier', (
+      tester,
+    ) async {
+      const partner = GisPortal(
+        root: 'https://services9.arcgis.com/other/arcgis/rest/services',
+        publisher: 'Riverside County',
+        tier: PortalTier.partner,
+        origin: PortalOrigin.discovered,
+      );
+      final viewModel = buildFakeMapViewModel(
+        layerCatalog: catalog,
+        portals: const [_hosted, partner],
+      );
+      addTearDown(viewModel.dispose);
+      await _pump(tester, viewModel);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Riverside County \u00b7 county government'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Riverside County \u00b7 regional partner'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows one chip listing every server, each row labelled', (
+      tester,
+    ) async {
+      final viewModel = buildFakeMapViewModel(
+        layerCatalog: catalog,
+        portals: const [_hosted, _mapping, _mirrorA, _mirrorB],
+      );
+      addTearDown(viewModel.dispose);
+      await _pump(tester, viewModel);
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(FilterChip, 'Riverside County'), findsOne);
+      expect(
+        find.textContaining(
+          '4 servers: ArcGIS Online, '
+          'gis.countyofriverside.us/arcgis_mapping, '
+          'gis1.countyofriverside.us, gis.countyofriverside.us',
+        ),
+        findsOneWidget,
+      );
+      // None of these names matches a theme, so they share one, which is
+      // expanded because it is alone.
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.text('Delta'), findsOneWidget);
+      expect(find.textContaining('Features \u00b7 ArcGIS Online'), findsOne);
+      // `gis.` and `gis1.` are one server under two names; Gamma is listed
+      // once, from the root that listed it first.
+      expect(find.text('Gamma'), findsOneWidget);
+      expect(
+        viewModel
+            .servicesInGroup(viewModel.portalGroups.single)
+            .where((service) => service.name == 'Gamma')
+            .single
+            .portal,
+        _mirrorA,
+      );
+    });
+  });
+
+  testWidgets('search finds layers in every source read so far', (
+    tester,
+  ) async {
+    final catalog = _ListedCatalog({
+      _countyPortal.root: [('Flood_Zones', 'MapServer')],
+      _statewidePortal.root: [('Flood_Hazard', 'MapServer')],
+    });
+    final viewModel = _viewModel(catalog: catalog);
+    addTearDown(viewModel.dispose);
+    await _pump(tester, viewModel);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'flood');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Flood Zones'), findsOneWidget);
+    expect(find.text('Flood Hazard'), findsNothing);
+    expect(find.text('1 source not searched yet.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('catalog-search-all')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Flood Hazard'), findsOneWidget);
+    expect(
+      find.textContaining('California State Geoportal \u00b7'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a switched-on row says what the layer is doing', (tester) async {
+    final features = _GatedFeatures();
+    final viewModel = buildFakeMapViewModel(
+      layerCatalog: _ListedCatalog({
+        _countyPortal.root: [('Zoning', 'FeatureServer')],
+      }),
+      portals: const [_countyPortal],
+      overlayFeatures: features,
+    );
+    addTearDown(viewModel.dispose);
+    viewModel.updateViewport(
+      const GeoBounds(west: -117.55, south: 33.83, east: -117.45, north: 33.87),
+      13,
+    );
+    await _pump(tester, viewModel);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Zoning'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Loading what is in view\u2026'), findsWidgets);
+
+    features.gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 features in view'), findsWidgets);
+  });
+
+  testWidgets('a server-rendered layer whose tiles fail says so', (
+    tester,
+  ) async {
+    final viewModel = buildFakeMapViewModel(
+      layerCatalog: _ListedCatalog({
+        _countyPortal.root: [('Parcels', 'MapServer')],
+      }),
+      portals: const [_countyPortal],
+    );
+    addTearDown(viewModel.dispose);
+    await _pump(tester, viewModel);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Parcels'));
+    await tester.pumpAndSettle();
+    expect(find.text('On the map, drawn by its server'), findsWidgets);
+
+    final overlay = viewModel.activeOverlays.single;
+    // One dropped tile is a busy server, not a broken layer.
+    viewModel.reportOverlayTileError(overlay);
+    await tester.pumpAndSettle();
+    expect(overlay.status, OverlayStatus.ready);
+
+    for (var i = 0; i < 3; i++) {
+      viewModel.reportOverlayTileError(overlay);
+    }
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Its server is not drawing this layer here.'),
+      findsWidgets,
+    );
+
+    // A new view is judged afresh.
+    viewModel.updateViewport(
+      const GeoBounds(west: -117.55, south: 33.83, east: -117.45, north: 33.87),
+      13,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(overlay.status, OverlayStatus.ready);
+    expect(overlay.tileErrors, 0);
+  });
+
+  testWidgets('the sources stay in view in a pane-sized panel', (tester) async {
+    // Found in the running app: the title, description and search field
+    // scrolled together with the source chips, and a pane 700pt tall showed
+    // none of the chips at all.
+    await tester.binding.setSurfaceSize(const Size(400, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final viewModel = _viewModel(catalog: _FakeCatalog());
+    addTearDown(viewModel.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LayerCatalogSheet(viewModel: viewModel, onClose: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in ['Local (1)', 'State (1)', 'Example County']) {
+      final finder = find.text(label);
+      expect(finder, findsOneWidget);
+      expect(finder.hitTestable(), findsOneWidget, reason: label);
+    }
   });
 }

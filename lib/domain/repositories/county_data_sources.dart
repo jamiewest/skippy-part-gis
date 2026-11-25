@@ -17,7 +17,7 @@ final class CountyDataSources {
   final AddressRepository liveAddresses, localAddresses;
   final ParcelRepository liveParcels, localParcels;
   final GisSnapshotController snapshotManager;
-  final PropertyOwnerRepository propertyOwners;
+  final PropertyOwnerRepository? propertyOwners;
   final SitusAddressRepository situsAddresses;
   final bool parcelsAvailable;
   final String? parcelSourceLabel;

@@ -7,8 +7,7 @@ import 'package:riverside_atlas/data/services/gis_portal_registry.g.dart';
 import 'package:riverside_atlas/data/services/state_source.dart';
 import 'package:riverside_atlas/data/services/us_geography.g.dart';
 import 'package:riverside_atlas/data/services/imagery_catalog_service.dart';
-import 'package:riverside_atlas/data/services/property_owner_source.dart';
-import 'package:riverside_atlas/data/services/riverside_property_owner_service.dart';
+import 'package:riverside_atlas/data/services/parcel_schema.dart';
 import 'package:riverside_atlas/data/services/san_bernardino_imagery_catalog_service.dart';
 import 'package:riverside_atlas/data/services/statewide_situs_service.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
@@ -150,7 +149,7 @@ typedef ImageryCatalogFactory =
 
 /// Builds the public owner-name source a county publishes.
 typedef PropertyOwnerSourceFactory =
-    PropertyOwnerSource Function(http.Client client);
+    ArcGisParcelOwnerSource Function(http.Client client);
 
 /// The parcel and address layers a county is read through.
 ///
@@ -178,6 +177,7 @@ final class CountyLayers {
     this.countyFilter = '1=1',
     this.searchBounds,
     this.addressNumberField,
+    this.paddedAddressSearch = false,
     this.supportsPagination = true,
     this.supportsCentroid = true,
   });
@@ -234,6 +234,9 @@ final class CountyLayers {
   final String countyFilter;
   final GeoBounds? searchBounds;
   final String? addressNumberField;
+
+  /// Whether empty address components leave extra spaces in the search field.
+  final bool paddedAddressSearch;
   final bool supportsPagination;
   final bool supportsCentroid;
 
@@ -288,7 +291,7 @@ final class CountySource {
     detectedParcels: source,
     ownerSource: source.fields.ownerField == null
         ? null
-        : (client) => DetectedOwnerSource(client, source),
+        : (client) => ArcGisParcelOwnerSource.detected(client, source),
   );
 
   /// Stable identifier used to scope local snapshots and settings.
@@ -419,15 +422,13 @@ final class CountySource {
 /// [UsGeography] lists them all and every one of them has a boundary and the
 /// national overlay tier. What differs is how much more each one gets:
 ///
-/// - Riverside and San Bernardino are configured against their own county
-///   services, which publish richer parcel and address attributes than any
-///   shared fabric does.
+/// - Riverside, San Bernardino, St. Louis city and St. Louis County, Missouri
+///   use their local parcel services.
 /// - Every other California county is built against the statewide parcel
 ///   layer in [StateSources], which gives it parcels, a mailable situs
 ///   address, and address search.
-/// - Every county in every other state gets its boundary, its catalogues, and
-///   the national tiers. It gets no parcels, because nothing this build knows
-///   of publishes them, and the workspace says so.
+/// - Other counties start with their boundary and catalogues. Discovery can
+///   supply parcels when a publisher offers a suitable layer.
 ///
 /// Sources are built on demand and cached. Building all 3,235 eagerly would
 /// parse ten thousand URLs before the first frame, and a session reads one.
@@ -474,7 +475,6 @@ abstract final class CountySources {
       mapper: const RiversideFeatureMapper(),
     ),
     imageryCatalog: ImageryCatalogService.new,
-    ownerSource: RiversidePropertyOwnerService.new,
     situsSource: StatewideSitusService.new,
   );
 
@@ -563,6 +563,9 @@ abstract final class CountySources {
       case sanBernardinoCountyId:
         return sanBernardino;
     }
+    if (county.fips == '29510' || county.fips == '29189') {
+      return _stLouis(county);
+    }
     final state = StateSources.forFips(county.stateFips);
     final parcels = state?.parcels;
     return CountySource(
@@ -587,6 +590,50 @@ abstract final class CountySources {
               mapper: parcels.parcelMapper,
               addressMapper: parcels.addressMapper,
             ),
+    );
+  }
+
+  /// The independent city and the surrounding county maintain separate rolls.
+  static CountySource _stLouis(UsCounty county) {
+    final city = county.fips == '29510';
+    final query = Uri.parse(
+      city
+          ? 'https://maps6.stlouis-mo.gov/arcgis/rest/services/St_Louis_Parcels/MapServer/0/query'
+          : 'https://maps.stlouisco.com/hosting/rest/services/Maps/AGS_Parcels/MapServer/0/query',
+    );
+    final parcelFields = ParcelFieldMap({
+      'oid': 'OBJECTID',
+      'apn': city ? 'ParcelId' : 'LOCATOR',
+      'address': city ? 'SITEADDR' : 'PROP_ADD',
+      'zip': city ? 'ZIP' : 'PROP_ZIP',
+      'landUse': city ? 'AsrLandUse1' : 'LANDUSE2',
+      if (!city) 'city': 'MUNICIPALITY',
+      if (!city) 'acreage': 'ACRES',
+    });
+    final ownerFields = ParcelFieldMap({
+      ...parcelFields.fields,
+      'owner': city ? 'OWNERNAME' : 'OWNER_NAME',
+      if (city) 'ownerLine2': 'OWNERNAME2',
+    });
+    return CountySource(
+      id: county.id,
+      displayName: county.displayName,
+      fips: county.fips,
+      initialCenter: county.center,
+      extent: county.extent,
+      boundaryFilter: "GEOID='${county.fips}'",
+      layers: CountyLayers(
+        parcelQuery: query,
+        addressQuery: query,
+        parcelFields: parcelFields.outFields,
+        addressFields: parcelFields.outFields,
+        addressSearchField: parcelFields.fullAddressField!,
+        paddedAddressSearch: city,
+        mapper: DetectedParcelMapper(parcelFields),
+        supportsCentroid: false,
+      ),
+      ownerSource: (client) =>
+          ArcGisParcelOwnerSource(client, queryUri: query, fields: ownerFields),
     );
   }
 

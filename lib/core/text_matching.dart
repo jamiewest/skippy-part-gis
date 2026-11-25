@@ -8,17 +8,6 @@ library;
 final _nonDigits = RegExp(r'[^0-9]');
 final _nonAlphanumeric = RegExp(r'[^A-Z0-9]+');
 final _runsOfWhitespace = RegExp(r'\s+');
-final _characterReference = RegExp(r'&#(x?[0-9a-fA-F]+);');
-
-const _namedEntities = <String, String>{
-  '&amp;': '&',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&apos;': "'",
-  '&lt;': '<',
-  '&gt;': '>',
-  '&nbsp;': ' ',
-};
 
 /// The digits in [value], with separators, letters, and spacing removed.
 ///
@@ -37,24 +26,6 @@ String normalizeForMatching(String value) => value
 Set<String> matchTokens(String value) => normalizeForMatching(
   value,
 ).split(' ').where((token) => token.isNotEmpty).toSet();
-
-/// [value] with the HTML entities county pages emit replaced by their text.
-///
-/// County portals render owner names straight into HTML, so an ampersand in a
-/// trust name arrives escaped and has to be restored before display.
-String decodeHtmlEntities(String value) {
-  var decoded = value;
-  for (final entity in _namedEntities.entries) {
-    decoded = decoded.replaceAll(entity.key, entity.value);
-  }
-  return decoded.replaceAllMapped(_characterReference, (match) {
-    final reference = match.group(1)!;
-    final codePoint = reference.startsWith('x')
-        ? int.tryParse(reference.substring(1), radix: 16)
-        : int.tryParse(reference);
-    return codePoint == null ? match.group(0)! : String.fromCharCode(codePoint);
-  });
-}
 
 /// Parcel identifiers preserve letters as well as digits.
 String normalizeApn(String value) =>

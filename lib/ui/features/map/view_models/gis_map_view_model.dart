@@ -1,5 +1,6 @@
 import 'package:riverside_atlas/ui/features/map/view_models/route_view_model.dart';
 import 'package:riverside_atlas/domain/repositories/county_data_sources.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -21,7 +22,6 @@ import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
 import 'package:riverside_atlas/domain/models/snapshot_status.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:stream_transform/stream_transform.dart';
@@ -71,6 +71,9 @@ enum DataMode {
   offline,
 }
 
+/// The lowest zoom that loads parcel polygons.
+const parcelMinimumZoom = 14.0;
+
 /// The lowest zoom that loads OpenStreetMap license-plate readers.
 ///
 /// Readers are far sparser than addresses or parcels, so this sits well below
@@ -87,16 +90,6 @@ const areaSelectionLimit = 2000;
 
 /// Progress of an on-demand public property-owner lookup.
 enum OwnerLookupStatus { idle, loading, found, notFound, unavailable }
-
-/// Progress of a California unclaimed-property exact-match check.
-enum UnclaimedPropertyLookupStatus {
-  idle,
-  loadingSaved,
-  ready,
-  found,
-  notFound,
-  unavailable,
-}
 
 enum ParcelSourceStatus { configured, searching, detected, notFound, failed }
 
@@ -117,8 +110,7 @@ final class GisMapViewModel extends ChangeNotifier {
     required ParcelRepository localParcels,
     required this.boundaries,
     required GisSnapshotController snapshotManager,
-    required PropertyOwnerRepository propertyOwners,
-    required this.unclaimedProperties,
+    required PropertyOwnerRepository? propertyOwners,
     required SitusAddressRepository situsAddresses,
     required this.alprCameras,
     required this.overlayFeatures,
@@ -307,10 +299,7 @@ final class GisMapViewModel extends ChangeNotifier {
   GisSnapshotController get snapshotManager => _sources.snapshotManager;
 
   /// On-demand public property owner access.
-  PropertyOwnerRepository get propertyOwners => _sources.propertyOwners;
-
-  /// Saved results from California's official unclaimed-property search.
-  final UnclaimedPropertyRepository unclaimedProperties;
+  PropertyOwnerRepository? get propertyOwners => _sources.propertyOwners;
 
   /// County historical imagery catalog access, when the county publishes one.
   ///
@@ -360,6 +349,7 @@ final class GisMapViewModel extends ChangeNotifier {
   Set<String> _visibleCityNames = const {};
   final Map<String, List<CatalogService>> _catalogue = {};
   final Map<String, String> _portalMessages = {};
+  final Set<String> _unreadablePortals = {};
   final Set<String> _loadingPortals = {};
   final List<ActiveOverlay> _activeOverlays = [];
 
@@ -396,10 +386,6 @@ final class GisMapViewModel extends ChangeNotifier {
   SitusAddress? _resolvedSitus;
   PropertyOwnership? _propertyOwnership;
   OwnerLookupStatus _ownerLookupStatus = OwnerLookupStatus.idle;
-  UnclaimedPropertyQuery? _unclaimedPropertyQuery;
-  UnclaimedPropertySearchResult? _unclaimedPropertyResult;
-  UnclaimedPropertyLookupStatus _unclaimedPropertyLookupStatus =
-      UnclaimedPropertyLookupStatus.idle;
   SnapshotStatus _snapshotStatus = SnapshotStatus.empty;
   _ViewportRequest? _lastViewport;
   AreaSelection? _areaSelection;
@@ -408,7 +394,6 @@ final class GisMapViewModel extends ChangeNotifier {
   int _searchGeneration = 0;
   int _ownerLookupGeneration = 0;
   int _areaSelectionGeneration = 0;
-  int _unclaimedPropertyGeneration = 0;
   bool _disposed = false;
 
   /// The active live or offline mode.
@@ -519,17 +504,6 @@ final class GisMapViewModel extends ChangeNotifier {
 
   /// Progress of the selected address's owner lookup.
   OwnerLookupStatus get ownerLookupStatus => _ownerLookupStatus;
-
-  /// Search terms derived from the selected property's public owner.
-  UnclaimedPropertyQuery? get unclaimedPropertyQuery => _unclaimedPropertyQuery;
-
-  /// The current saved or newly completed California search result.
-  UnclaimedPropertySearchResult? get unclaimedPropertyResult =>
-      _unclaimedPropertyResult;
-
-  /// Progress of the selected owner's California search.
-  UnclaimedPropertyLookupStatus get unclaimedPropertyLookupStatus =>
-      _unclaimedPropertyLookupStatus;
 
   /// Local snapshot availability and progress.
   SnapshotStatus get snapshotStatus => _snapshotStatus;
@@ -647,28 +621,31 @@ final class GisMapViewModel extends ChangeNotifier {
     _searchResults = const [];
     _propertyOwnership = null;
     _resolvedSitus = null;
-    _ownerLookupStatus = OwnerLookupStatus.loading;
-    _resetUnclaimedPropertyLookup();
+    _ownerLookupStatus = propertyOwners == null
+        ? OwnerLookupStatus.idle
+        : OwnerLookupStatus.loading;
     notifyListeners();
     final generation = ++_ownerLookupGeneration;
-    unawaited(_lookupOwner(propertyOwners.lookupAddress(address), generation));
+    if (propertyOwners case final owners?) {
+      unawaited(_lookupOwner(owners.lookupAddress(address), generation));
+    }
   }
 
   /// Discards the saved value and checks the selected property again.
   void retryOwnerLookup() {
     final address = _selectedAddress;
     final parcel = _selectedParcel;
-    if (address == null && parcel == null) {
+    final owners = propertyOwners;
+    if (owners == null || (address == null && parcel == null)) {
       return;
     }
     _propertyOwnership = null;
     _ownerLookupStatus = OwnerLookupStatus.loading;
-    _resetUnclaimedPropertyLookup();
     notifyListeners();
     final generation = ++_ownerLookupGeneration;
     final lookup = address != null
-        ? propertyOwners.refreshAddress(address)
-        : propertyOwners.refreshParcel(parcel!);
+        ? owners.refreshAddress(address)
+        : owners.refreshParcel(parcel!);
     unawaited(_lookupOwner(lookup, generation));
   }
 
@@ -688,10 +665,13 @@ final class GisMapViewModel extends ChangeNotifier {
       _selectedAddress = null;
       _propertyOwnership = null;
       _resolvedSitus = null;
-      _ownerLookupStatus = OwnerLookupStatus.loading;
-      _resetUnclaimedPropertyLookup();
+      _ownerLookupStatus = propertyOwners == null
+          ? OwnerLookupStatus.idle
+          : OwnerLookupStatus.loading;
       notifyListeners();
-      unawaited(_lookupOwner(propertyOwners.lookupParcel(parcel), generation));
+      if (propertyOwners case final owners?) {
+        unawaited(_lookupOwner(owners.lookupParcel(parcel), generation));
+      }
       unawaited(_resolveSitus(parcel, point, generation));
     }
   }
@@ -884,7 +864,6 @@ final class GisMapViewModel extends ChangeNotifier {
     _propertyOwnership = null;
     _resolvedSitus = null;
     _ownerLookupStatus = OwnerLookupStatus.idle;
-    _resetUnclaimedPropertyLookup();
     _ownerLookupGeneration++;
     notifyListeners();
   }
@@ -1062,7 +1041,7 @@ final class GisMapViewModel extends ChangeNotifier {
           addressRepository.queryViewport(request.bounds)
         else
           Future.value(<Address>[]),
-        if (_parcelsVisible && request.zoom >= 14)
+        if (_parcelsVisible && request.zoom >= parcelMinimumZoom)
           parcelRepository.queryViewport(request.bounds)
         else
           Future.value(<Parcel>[]),
@@ -1077,7 +1056,7 @@ final class GisMapViewModel extends ChangeNotifier {
       _alprCameraList = results[2] as List<AlprCamera>;
       unawaited(_reloadOverlays(request));
       if ((_addressesVisible && request.zoom < 15) ||
-          (_parcelsVisible && request.zoom < 14)) {
+          (_parcelsVisible && request.zoom < parcelMinimumZoom)) {
         _mapMessage = 'Zoom in to explore property-level data';
       } else if (_addresses.length >= 2000 || _parcels.length >= 2000) {
         _mapMessage = 'More than 2,000 features here. Zoom in for detail.';
@@ -1170,76 +1149,14 @@ final class GisMapViewModel extends ChangeNotifier {
       _ownerLookupStatus = result == null
           ? OwnerLookupStatus.notFound
           : OwnerLookupStatus.found;
-      if (result == null) {
-        _resetUnclaimedPropertyLookup();
-      } else {
-        _prepareUnclaimedPropertyLookup(result, generation);
-      }
     } on Object {
       if (generation != _ownerLookupGeneration) {
         return;
       }
       _propertyOwnership = null;
       _ownerLookupStatus = OwnerLookupStatus.unavailable;
-      _resetUnclaimedPropertyLookup();
     }
     notifyListeners();
-  }
-
-  void _prepareUnclaimedPropertyLookup(
-    PropertyOwnership ownership,
-    int ownerGeneration,
-  ) {
-    final city = _selectedAddress?.city ?? _selectedParcel?.city ?? '';
-    final zipCode = _selectedAddress?.zipCode ?? _selectedParcel?.zipCode ?? '';
-    final query = UnclaimedPropertyQuery.fromOwner(
-      ownerName: ownership.ownerName,
-      city: city,
-      zipCode: zipCode,
-    );
-    _unclaimedPropertyQuery = query;
-    _unclaimedPropertyResult = null;
-    _unclaimedPropertyLookupStatus = UnclaimedPropertyLookupStatus.loadingSaved;
-    final generation = ++_unclaimedPropertyGeneration;
-    unawaited(
-      _loadSavedUnclaimedPropertyResult(query, ownerGeneration, generation),
-    );
-  }
-
-  Future<void> _loadSavedUnclaimedPropertyResult(
-    UnclaimedPropertyQuery query,
-    int ownerGeneration,
-    int generation,
-  ) async {
-    try {
-      final saved = await unclaimedProperties.findSaved(query);
-      if (generation != _unclaimedPropertyGeneration ||
-          ownerGeneration != _ownerLookupGeneration) {
-        return;
-      }
-      _unclaimedPropertyResult = saved;
-      _unclaimedPropertyLookupStatus = switch (saved?.found) {
-        true => UnclaimedPropertyLookupStatus.found,
-        false => UnclaimedPropertyLookupStatus.notFound,
-        null => UnclaimedPropertyLookupStatus.ready,
-      };
-    } on Object {
-      if (generation != _unclaimedPropertyGeneration ||
-          ownerGeneration != _ownerLookupGeneration) {
-        return;
-      }
-      _unclaimedPropertyResult = null;
-      _unclaimedPropertyLookupStatus =
-          UnclaimedPropertyLookupStatus.unavailable;
-    }
-    notifyListeners();
-  }
-
-  void _resetUnclaimedPropertyLookup() {
-    _unclaimedPropertyQuery = null;
-    _unclaimedPropertyResult = null;
-    _unclaimedPropertyLookupStatus = UnclaimedPropertyLookupStatus.idle;
-    _unclaimedPropertyGeneration++;
   }
 
   void _refreshLastViewport() {
@@ -1301,6 +1218,33 @@ final class GisMapViewModel extends ChangeNotifier {
     _discovered.values.forEach(offer);
     return List.unmodifiable([...local, ...state, ...national]);
   }
+
+  /// [portals] grouped by publisher, one entry per source in the panel.
+  ///
+  /// In [portals]' order, so local publishers still come before state and
+  /// federal ones. A registered root the inventory counted no services on —
+  /// Riverside's vector tile server — is left out of a group that has other
+  /// roots: it can only add a request and, if it fails, a warning about a
+  /// server that had nothing to offer.
+  List<PortalGroup> get portalGroups {
+    final groups = <String, List<GisPortal>>{};
+    for (final portal in portals) {
+      groups.putIfAbsent(PortalGroup.keyOf(portal), () => []).add(portal);
+    }
+    return [
+      for (final members in groups.values)
+        PortalGroup(
+          portals: List.unmodifiable(
+            members.length > 1 && members.any(_wasCounted)
+                ? members.where(_wasCounted)
+                : members,
+          ),
+        ),
+    ];
+  }
+
+  static bool _wasCounted(GisPortal portal) =>
+      portal.isDiscovered || portal.serviceCount > 0;
 
   /// Progress of the live search for catalogues published over this county.
   PortalDiscoveryStatus get discoveryStatus => _discoveryStatus;
@@ -1422,6 +1366,42 @@ final class GisMapViewModel extends ChangeNotifier {
   /// Why [portal] could not be listed, when it could not.
   String? portalMessage(GisPortal portal) => _portalMessages[portal.root];
 
+  /// Whether reading [portal] failed, as opposed to finding it empty.
+  bool portalUnreadable(GisPortal portal) =>
+      _unreadablePortals.contains(portal.root);
+
+  /// Reads every catalogue in [group] at once.
+  Future<void> openGroup(PortalGroup group) =>
+      Future.wait([for (final portal in group.portals) openPortal(portal)]);
+
+  /// Whether any catalogue in [group] is being read right now.
+  bool isLoadingGroup(PortalGroup group) => group.portals.any(isLoadingPortal);
+
+  /// Whether every catalogue in [group] has been read or has failed.
+  bool isGroupRead(PortalGroup group) => group.portals.every(
+    (portal) =>
+        _catalogue.containsKey(portal.root) ||
+        _unreadablePortals.contains(portal.root),
+  );
+
+  /// The services of every catalogue in [group], each listed once.
+  ///
+  /// One server answering on two names — Riverside's `gis.` and `gis1.` — is
+  /// two roots in the registry, and lists the same service from both. The
+  /// first root to list it keeps it, so the row's id, and any overlay
+  /// already switched on from it, stay stable.
+  List<CatalogService> servicesInGroup(PortalGroup group) {
+    final seen = <String>{};
+    return [
+      for (final portal in group.portals)
+        for (final service in servicesIn(portal))
+          if (seen.add(
+            '${portal.aliasKey}|${service.name.toLowerCase()}|${service.type}',
+          ))
+            service,
+    ];
+  }
+
   /// Overlays currently switched on, drawn in list order.
   List<ActiveOverlay> get activeOverlays => List.unmodifiable(_activeOverlays);
 
@@ -1451,6 +1431,7 @@ final class GisMapViewModel extends ChangeNotifier {
     }
     _loadingPortals.add(portal.root);
     _portalMessages.remove(portal.root);
+    _unreadablePortals.remove(portal.root);
     notifyListeners();
     try {
       _catalogue[portal.root] = await catalog.listServices(portal);
@@ -1459,6 +1440,7 @@ final class GisMapViewModel extends ChangeNotifier {
             'This catalogue publishes no map layers.';
       }
     } on Object {
+      _unreadablePortals.add(portal.root);
       _portalMessages[portal.root] =
           'The ${portal.host} catalogue could not be read.';
     } finally {
@@ -1493,6 +1475,30 @@ final class GisMapViewModel extends ChangeNotifier {
     _activeOverlays.add(overlay);
     notifyListeners();
     unawaited(_prepareOverlay(overlay));
+  }
+
+  /// Records that [overlay]'s server failed to draw one of its tiles.
+  ///
+  /// A server-rendered overlay is otherwise reported as drawing the moment it
+  /// is switched on, whether or not its server answers. One failed tile is
+  /// not enough to say so — a busy county server drops the odd request — but
+  /// [_tileErrorsBeforeFailing] of them in one view is a layer that is not
+  /// drawing. The count starts again when the map moves.
+  ///
+  /// Called from the tile layer as images fail, which can be mid-frame, so the
+  /// notification waits for the current task to finish.
+  void reportOverlayTileError(ActiveOverlay overlay) {
+    if (!_activeOverlays.contains(overlay) ||
+        overlay.status == OverlayStatus.failed) {
+      return;
+    }
+    overlay.tileErrors++;
+    if (overlay.tileErrors < _tileErrorsBeforeFailing) {
+      return;
+    }
+    overlay.status = OverlayStatus.failed;
+    overlay.message = _tilesFailingMessage;
+    scheduleMicrotask(notifyListeners);
   }
 
   /// Sets how strongly [overlay] draws.
@@ -1619,6 +1625,19 @@ final class GisMapViewModel extends ChangeNotifier {
     if (!overlaysAvailable) {
       return;
     }
+    // A server-rendered layer is judged afresh for every view. Counted over
+    // a whole session, a handful of dropped tiles scattered across an hour
+    // of panning would mark a working layer failed for good; one that is
+    // really broken fails again within a few tiles of the new view.
+    for (final overlay in _activeOverlays) {
+      if (overlay.isImagery) {
+        overlay.tileErrors = 0;
+        if (overlay.message == _tilesFailingMessage) {
+          overlay.status = OverlayStatus.ready;
+          overlay.message = null;
+        }
+      }
+    }
     await Future.wait([
       for (final overlay in List.of(_activeOverlays))
         if (!overlay.isImagery && overlay.featureQueries.isNotEmpty)
@@ -1647,7 +1666,6 @@ final class GisMapViewModel extends ChangeNotifier {
     _viewportGeneration++;
     _searchGeneration++;
     _ownerLookupGeneration++;
-    _unclaimedPropertyGeneration++;
     _areaSelectionGeneration++;
     _viewportSubscription.cancel();
     _searchSubscription.cancel();
@@ -1664,6 +1682,12 @@ final class _ViewportRequest {
   final GeoBounds bounds;
   final double zoom;
 }
+
+/// Failed image tiles in one view after which a server-rendered overlay
+/// reads as failed.
+const _tileErrorsBeforeFailing = 4;
+
+const _tilesFailingMessage = 'Its server is not drawing this layer here.';
 
 /// How many sub-layers of one service an overlay will query.
 ///

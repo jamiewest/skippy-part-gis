@@ -4,9 +4,11 @@ import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/ui/features/map/property_clipboard_text.dart';
 import 'package:riverside_atlas/ui/features/map/address_list_csv.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +23,7 @@ import 'package:riverside_atlas/data/services/parcel_source_store.dart';
 import 'package:riverside_atlas/domain/models/owner_query.dart';
 import 'package:riverside_atlas/domain/repositories/county_data_sources.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
+
 import 'support/fake_map_repositories.dart';
 
 final county = CountySources.byFips('04013')!;
@@ -432,6 +435,18 @@ void main() {
     expect(mapper.parcel(feature).apn, '101C');
   });
 
+  test(
+    'detected layers request ownership separately from map and snapshot data',
+    () {
+      final detected = source();
+      final layers = detected.toCountyLayers();
+      expect(layers.parcelFields.split(','), isNot(contains('OWNER_NAME')));
+      expect(layers.addressFields.split(','), contains('SITE_ADDRESS'));
+      expect(layers.addressFields.split(','), isNot(contains('OWNER_NAME')));
+      expect(detected.fields.outFields.split(','), contains('OWNER_NAME'));
+    },
+  );
+
   test('owner APNs retain letters and quote published values safely', () async {
     final client = MockClient((request) async {
       expect(request.url.queryParameters['where'], contains("APN = '101C''X'"));
@@ -456,7 +471,10 @@ void main() {
     );
     expect(q.normalizedApn, '101CX');
     expect(
-      (await DetectedOwnerSource(client, source()).lookupByApn(q))!.ownerName,
+      (await ArcGisParcelOwnerSource.detected(
+        client,
+        source(),
+      ).lookupByApn(q))!.ownerName,
       'PUBLIC OWNER',
     );
     expect(
@@ -494,7 +512,10 @@ void main() {
       streetName: 'MAIN',
     );
     expect(
-      await DetectedOwnerSource(client, source()).lookupByAddress(q),
+      await ArcGisParcelOwnerSource.detected(
+        client,
+        source(),
+      ).lookupByAddress(q),
       isNull,
     );
   });

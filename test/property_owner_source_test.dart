@@ -1,13 +1,27 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:riverside_atlas/core/text_matching.dart';
 import 'package:riverside_atlas/data/services/county_source.dart';
 import 'package:riverside_atlas/data/services/property_owner_source.dart';
-import 'package:riverside_atlas/data/services/riverside_property_owner_service.dart';
 import 'package:riverside_atlas/domain/models/owner_query.dart';
 
 void main() {
+  test(
+    'withheld owner values are absent while real published names survive',
+    () {
+      for (final value in [
+        null,
+        '',
+        'REDACTED',
+        'Protected Per CA Gov Code 7928.205 ',
+        'N/A',
+        '*****',
+      ]) {
+        expect(publishedOwnerName(value), isNull);
+      }
+      expect(publishedOwnerName(' Private Road Trust '), 'Private Road Trust');
+    },
+  );
+
   group('situsMatchesQuery', () {
     test('accepts a situs carrying every published component', () {
       expect(
@@ -83,28 +97,14 @@ void main() {
 
   group('county registry', () {
     test('publishes an owner source only where a resolver exists', () {
-      expect(CountySources.riverside.ownerSource, isNotNull);
+      expect(CountySources.riverside.ownerSource, isNull);
       expect(CountySources.sanBernardino.ownerSource, isNull);
-    });
-
-    test('builds the resolver written for the county', () {
-      final client = MockClient((_) async => http.Response('', 200));
-      addTearDown(client.close);
-
-      expect(
-        CountySources.riverside.ownerSource!(client),
-        isA<RiversidePropertyOwnerService>(),
-      );
     });
   });
 
   group('text matching', () {
     test('reduces county parcel-number punctuation to digits', () {
       expect(digitsOnly('213-191-035'), '213191035');
-    });
-
-    test('restores entities county pages emit in owner names', () {
-      expect(decodeHtmlEntities('A &amp; B &#x54;RUST'), 'A & B TRUST');
     });
   });
 }

@@ -1,7 +1,6 @@
 import 'package:riverside_atlas/domain/models/address.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
-import 'package:riverside_atlas/domain/models/unclaimed_property_search.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 
 /// The `CITY, CA ZIP` line for a property, with missing parts left out.
@@ -26,24 +25,6 @@ String propertyLocationLine({
   return '$city, $stateCode $zipCode';
 }
 
-/// The one-line outcome of a saved California unclaimed-property check.
-String unclaimedPropertySummary(UnclaimedPropertySearchResult result) {
-  final records = result.resultCount == 1 ? 'record' : 'records';
-  final counted = '${result.resultCount} $records returned';
-  final outcome = result.found
-      ? 'Possible match • $counted • exact owner match reported'
-      : 'No exact owner match • $counted';
-  return '$outcome • California ClaimIt checked '
-      '${_formatDate(result.checkedAt)}';
-}
-
-String _formatDate(DateTime value) {
-  final local = value.toLocal();
-  final month = local.month.toString().padLeft(2, '0');
-  final day = local.day.toString().padLeft(2, '0');
-  return '${local.year}-$month-$day';
-}
-
 /// The `LABEL: value` block describing the selected address or parcel.
 ///
 /// Returns null when nothing is selected. A field the county does not publish
@@ -57,7 +38,6 @@ String? propertyClipboardText({
   required Parcel? parcel,
   required PropertyOwnership? ownership,
   required OwnerLookupStatus ownerLookupStatus,
-  required UnclaimedPropertySearchResult? unclaimedProperty,
 }) {
   final lines = <String>[];
   void add(String label, String value) {
@@ -66,15 +46,9 @@ String? propertyClipboardText({
     }
   }
 
-  // A pending, missing, or unavailable lookup has no owner to report, and an
-  // unavailable one is the normal case outside Riverside County.
   final ownerName = ownerLookupStatus == OwnerLookupStatus.found
       ? ownership?.ownerName ?? ''
       : '';
-  final unclaimed = unclaimedProperty == null
-      ? ''
-      : unclaimedPropertySummary(unclaimedProperty);
-
   if (address != null) {
     add('ADDRESS', address.fullAddress);
     add('UNIT', address.unit);
@@ -88,7 +62,6 @@ String? propertyClipboardText({
     );
     add('APN', address.apn);
     add('OWNER', ownerName);
-    add('UNCLAIMED', unclaimed);
     add(
       'ADDRESS TYPE',
       address.addressType.isEmpty ? '' : 'County code ${address.addressType}',
@@ -107,7 +80,6 @@ String? propertyClipboardText({
     );
     add('APN', parcel.apn);
     add('OWNER', ownerName);
-    add('UNCLAIMED', unclaimed);
     add('LAND USE', parcel.landUse);
     add('ACREAGE', parcel.acreage?.toStringAsFixed(2) ?? '');
     add('SOURCE', parcelSourceLabel ?? '$countyName Assessor');

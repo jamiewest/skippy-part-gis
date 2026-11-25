@@ -148,7 +148,8 @@ class CountyMenuButton extends StatelessWidget {
   Future<void> _open(BuildContext context) async {
     final chosen = WorkspaceLayout.compactOf(context)
         ? await Navigator.of(context).push<CountyOption>(
-            MaterialPageRoute(
+            WorkspaceLayout.route(
+              context,
               builder: (context) =>
                   _CountyPickerDialog(selection: selection, compact: true),
             ),
