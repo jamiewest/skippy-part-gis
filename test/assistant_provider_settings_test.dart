@@ -8,6 +8,35 @@ import 'package:riverside_atlas/ui/features/map/view_models/map_assistant.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/assistant_panel.dart';
 
 void main() {
+  testWidgets('cancel keeps the draft and sends no cloud question', (
+    tester,
+  ) async {
+    final assistant = MapAssistant.configurable(
+      settings: const AssistantSettings(provider: AssistantProvider.openai),
+      backendFactory: (_) => _Backend('OpenAI'),
+    );
+    addTearDown(assistant.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AssistantPanel(assistant: assistant, onClose: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('assistant-input')),
+      'Compare tracts',
+    );
+    await tester.tap(find.byKey(const Key('assistant-send-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Share this chat with OpenAI?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(assistant.messages, isEmpty);
+    expect(find.text('Compare tracts'), findsOneWidget);
+  });
+
   testWidgets(
     'selects all providers and applies separate keys without build arguments',
     (tester) async {

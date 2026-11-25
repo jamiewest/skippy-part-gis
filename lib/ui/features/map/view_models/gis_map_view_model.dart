@@ -193,11 +193,22 @@ final class GisMapViewModel extends ChangeNotifier {
     scanningSources = true;
     notifyListeners();
     try {
-      final page = await read();
-      if (!_disposed &&
-          focus == _sourceFocus &&
-          page['status'] != 'focusChanged') {
+      // Catalogues often spend the first page listing folders. Continue a
+      // small number of pages until there is a usable layer to show.
+      final pageLimit = nextPage ? 1 : 3;
+      for (var pageIndex = 0; pageIndex < pageLimit; pageIndex++) {
+        final page = await read();
+        if (_disposed ||
+            focus != _sourceFocus ||
+            page['status'] == 'focusChanged') {
+          break;
+        }
         _discoveryPage = page;
+        if (page['hasMore'] != true ||
+            (page['findings'] as List? ?? const []).isNotEmpty) {
+          break;
+        }
+        notifyListeners();
       }
     } on Object {
       if (focus == _sourceFocus) _discoveryPage = {'status': 'unavailable'};

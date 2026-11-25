@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/data/services/household_education.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/route_view_model.dart';
 import 'package:riverside_atlas/domain/repositories/county_data_sources.dart';
 import 'package:latlong2/latlong.dart';
@@ -22,6 +23,10 @@ import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.d
 /// other repository only has to exist and stay quiet.
 GisMapViewModel buildFakeMapViewModel({
   RouteViewModel? routing,
+  PropertyOwnerRepository? owners,
+  Future<HouseholdEducation> Function()? loadEducation,
+  Future<Map<String, Object?>> Function({String? sourceUrl, int fieldOffset})?
+  scanSources,
   LayerCatalogRepository? layerCatalog,
   OverlayFeatureRepository? overlayFeatures,
   AddressRepository? addresses,
@@ -39,6 +44,8 @@ GisMapViewModel buildFakeMapViewModel({
 }) {
   return GisMapViewModel(
     routing: routing,
+    loadEducation: loadEducation,
+    scanSources: scanSources,
     countyName: countyName,
     countyExtent: const GeoBounds(
       west: -117.7,
@@ -52,7 +59,7 @@ GisMapViewModel buildFakeMapViewModel({
     localParcels: const SilentParcelRepository(),
     boundaries: SilentBoundaryRepository(),
     snapshotManager: SilentSnapshotController(available: snapshotAvailable),
-    propertyOwners: const SilentPropertyOwnerRepository(),
+    propertyOwners: owners ?? const SilentPropertyOwnerRepository(),
     situsAddresses: const SilentSitusAddressRepository(),
     alprCameras: alprCameras ?? const SilentAlprCameraRepository(),
     overlayFeatures: overlayFeatures ?? const SilentOverlayFeatureRepository(),
@@ -107,7 +114,7 @@ final class SilentBoundaryRepository implements BoundaryRepository {
 }
 
 /// An owner source that never has a record.
-final class SilentPropertyOwnerRepository implements PropertyOwnerRepository {
+class SilentPropertyOwnerRepository implements PropertyOwnerRepository {
   /// Creates the empty source.
   const SilentPropertyOwnerRepository();
 

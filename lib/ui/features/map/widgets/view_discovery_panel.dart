@@ -21,7 +21,12 @@ class ViewDiscoveryPanel extends StatefulWidget {
 class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
   Future<HouseholdEducation>? _education;
 
-  void _compare() => setState(() => _education = widget.model.loadEducation!());
+  void _compare() {
+    final result = widget.model.loadEducation!();
+    setState(() {
+      _education = result;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -193,8 +193,9 @@ class _AssistantPanelState extends State<AssistantPanel>
         ),
       );
       _askingPermission = false;
-      if (!mounted || allowed != true || widget.assistant.settings != settings)
+      if (!mounted || allowed != true || widget.assistant.settings != settings) {
         return;
+      }
       _allowedCloudProvider = recipient;
     }
     _composer.followLatest = true;

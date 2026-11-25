@@ -95,7 +95,7 @@ void main() {
         ).lookupByApn(OwnerQuery.fromAddress(address, countyId: county.id));
         // ignore: avoid_print
         print(
-          'Avondale: ${address.formatAddress("AZ")}; APN ${address.apn}; owner ${owner?.ownerName}; ${area.length} area addresses',
+          'Avondale: ${address.formatAddress("AZ")}; APN ${address.apn}; published owner field has value: ${owner != null}; ${area.length} area addresses',
         );
       }
       if (winner.fields.ownerField != null && parcels.isNotEmpty) {
@@ -104,7 +104,7 @@ void main() {
               OwnerQuery.fromParcel(parcels.first, countyId: county.id),
             );
         // ignore: avoid_print
-        print('Owner: ${owner?.ownerName ?? 'no unambiguous published owner'}');
+        print('Published owner field has a usable value: ${owner != null}');
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
   }

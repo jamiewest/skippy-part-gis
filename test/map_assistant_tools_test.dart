@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -21,6 +22,7 @@ void main() {
   ({AIFunction tool, MapWorkspace workspace}) build(
     String name, {
     AddressRepository? addresses,
+    PropertyOwnerRepository? owners,
     CensusService? census,
     CountySource? county,
     bool parcelsAvailable = true,
@@ -29,6 +31,7 @@ void main() {
       ..attach(
         buildFakeMapViewModel(
           addresses: addresses,
+          owners: owners,
           parcelsAvailable: parcelsAvailable,
         ),
         county ?? CountySources.riverside,
@@ -50,6 +53,21 @@ void main() {
     return tool.invoke(AIFunctionArguments()..addAll(args));
   }
 
+  test(
+    'selected owner values stay local even after a successful lookup',
+    () async {
+      final built = build('describe_selection', owners: _PublishedOwner());
+      final model = built.workspace.requireViewModel;
+      addTearDown(model.dispose);
+      addTearDown(built.workspace.dispose);
+      model.selectAddress(_address(1, const LatLng(34, -117)));
+      await Future<void>.delayed(Duration.zero);
+      expect(model.propertyOwnership?.ownerName, 'PRIVATE-SAMPLE-OWNER');
+      final result = await call(built.tool) as Map;
+      expect(result['hasOwnerField'], true);
+      expect(jsonEncode(result), isNot(contains('PRIVATE-SAMPLE-OWNER')));
+    },
+  );
   group('draw_area', () {
     test('draws a circle and reads the addresses inside it', () async {
       final built = build('draw_area', addresses: _ThreeAddresses());
@@ -338,3 +356,15 @@ Address _address(int id, LatLng position) => Address(
   numberOfUnits: 0,
   position: position,
 );
+
+class _PublishedOwner extends SilentPropertyOwnerRepository {
+  @override
+  Future<PropertyOwnership?> lookupAddress(Address address) async =>
+      PropertyOwnership(
+        ownerName: 'PRIVATE-SAMPLE-OWNER',
+        parcelId: '123',
+        matchedAddress: address.fullAddress,
+        sourceUri: Uri.parse('https://example.test/public-layer'),
+        checkedAt: DateTime.utc(2026),
+      );
+}

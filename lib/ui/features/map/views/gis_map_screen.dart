@@ -1059,6 +1059,12 @@ class _ToolsContent extends StatelessWidget {
       key: const PageStorageKey('pane-tools'),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
       children: [
+        if (viewModel.scanSources != null || viewModel.loadEducation != null)
+          ViewDiscoveryPanel(
+            key: ObjectKey(viewModel),
+            model: viewModel,
+            showPlace: (point) => mapController.move(point, 14),
+          ),
         _SectionLabel(label: 'DATA SOURCE', icon: Icons.storage_outlined),
         const SizedBox(height: 10),
         SizedBox(
@@ -1153,12 +1159,6 @@ class _ToolsContent extends StatelessWidget {
             icon: Icons.layers_outlined,
           ),
           const SizedBox(height: 10),
-          if (viewModel.scanSources != null || viewModel.loadEducation != null)
-            ViewDiscoveryPanel(
-              key: ObjectKey(viewModel),
-              model: viewModel,
-              showPlace: (point) => mapController.move(point, 14),
-            ),
           _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog),
         ],
         if (viewModel.imageryAvailable) ...[
