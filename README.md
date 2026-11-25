@@ -2,10 +2,9 @@
 
 Atlas opens with a map of the contiguous United States. Select a county to zoom in.
 
-A macOS Flutter prototype for searching and visualizing public county address
-points, assessor parcels, and county boundaries. All 58 California counties are
-configured; coverage is the whole county in each, incorporated cities and
-unincorporated areas alike.
+Atlas is a GIS discovery tool for exploring public map layers, parcel boundaries
+and street addresses. Select a feature to inspect the attributes its publisher
+provides. Parcel and address coverage varies by county.
 
 ## What works
 
@@ -13,13 +12,14 @@ unincorporated areas alike.
 - Address-point and parcel-boundary overlays in every California county.
 - A parcel's street address of record, resolved statewide, even where the
   county's own assessor layer publishes no situs.
-- Address, property-fact, and cached owner detail panels.
+- Live parcel inspection with situs addresses and explicitly published owner fields.
+- Viewport discovery of populated GIS layers with publisher attribution and map controls.
+- Countywide comparison of ACS household education estimates by census tract.
 - One-click copy of a selection's APN, location, and owner name, or of the whole
   detail block as `LABEL: value` lines.
 - Riverside and San Bernardino aerial-imagery history, ordered newest first.
 - An optional OpenStreetMap layer of automated license-plate readers, Flock
   Safety hardware included, in the style of the DeFlock project.
-- Saved California unclaimed-property outcomes shown inline with owner details.
 - A resumable, in-app SQLite snapshot of the visible map area or of a whole
   county, downloaded by subdividing the region and paging each tile.
 - FTS5 address search and RTree spatial indexes.
@@ -87,12 +87,12 @@ headers.
 is the repository name; renaming the repository means changing it too, or every
 asset request resolves against the domain root and 404s.
 
-**Owner lookup is unavailable.** Owner sources are county sites read directly
-rather than APIs, and none of them send `Access-Control-Allow-Origin`, so the
-browser blocks the request before it leaves. The web build reports owners as
-unavailable for every county rather than firing a request that cannot succeed,
-which is the same path San Bernardino already takes. Routing an owner source
-through a same-origin proxy is the one change that would lift this.
+**Owner lookup depends on the source.** In Missouri, St. Louis city and
+St. Louis County each publish parcel boundaries and owner names through their
+own ArcGIS service. Turn on **Parcels** and tap a property to see its published
+owner. These lookups work on web and native builds. Riverside's configured GIS layer supplies parcel and address details without an owner name.
+[City parcel layer](https://maps6.stlouis-mo.gov/arcgis/rest/services/St_Louis_Parcels/MapServer/0)
+· [County parcel layer](https://maps.stlouisco.com/hosting/rest/services/Maps/AGS_Parcels/MapServer/0)
 
 **Google search opens a new tab.** `webview_flutter` has no web
 implementation, and an iframe is refused because `www.google.com` sends
@@ -131,9 +131,8 @@ those into the endpoints, `outFields`, and attribute mapping the app reads, and
 snapshots and the saved boundary are scoped by county id, so a Riverside
 download is never served as San Bernardino data.
 
-County identifiers are an on-disk contract. `riverside` and `san_bernardino`
-predate the statewide registry and are kept verbatim; renaming any id orphans
-every snapshot row and cached owner result saved under the old one.
+County identifiers scope downloaded snapshots and saved boundaries. Schema 6
+migrated California identifiers to state-prefixed IDs such as `ca_riverside`.
 
 ### What each county gets
 
@@ -145,18 +144,12 @@ every snapshot row and cached owner result saved under the old one.
 | Street address for a parcel | county situs | statewide fabric | statewide fabric |
 | Land use and acreage | yes | acreage only | no |
 | Aerial history | yes | yes | no |
-| Owner names | yes | redacted countywide | no |
+| Owner names | unpublished | redacted | unpublished |
 
 Land use, acreage, and the county address-type code are left empty for a
 statewide-sourced parcel rather than guessed; the statewide layer publishes
 none of them, and `Shape__Area` is a projected geometry measurement, not an
 assessed figure.
-
-San Bernardino runs every Riverside feature except property owners. Its parcel
-layer redacts every owner name countywide under California Government Code
-7928.205, so owner lookups — and the unclaimed-property check that keys off an
-owner name — report as unavailable rather than returning a wrong or empty
-match.
 
 ## Matching an APN to a street address
 
@@ -242,7 +235,6 @@ Riverside County:
 - `OpenData/ADDRESS` FeatureServer layer 8.
 - `OpenData/Assessor` MapServer layer 50.
 - ArcGIS aerial `ImageServer` catalog.
-- Treasurer–Tax Collector public property search.
 
 San Bernardino County:
 
@@ -274,18 +266,10 @@ region or a single county for that reason, and there is deliberately no
 The application is read-only. County GIS data is approximate and intended for
 reference use; parcel geometry is not a legal survey boundary.
 
-The owner row includes Google and California ClaimIt search buttons. ClaimIt
-opens in the same side panel; the desktop/mobile app fills the owner's name and
-starts the official search. Assessor-style individual names are split into first
-and last name, while business names use the business-name field. The search uses
-only the name; ClaimIt's form remains editable and handles any required
-verification. In the web build, a copy-and-open button hands off to ClaimIt in a
-new tab for manual entry because browsers cannot fill another site's form.
-
-When a locally cached unclaimed-property check exists for the selected owner,
-its outcome and result count appear in the property details as an `UNCLAIMED`
-row; when none exists the row is omitted. Opening ClaimIt does not update these
-saved results.
+Owner details come from a published owner attribute on the active GIS layer.
+The inspector reads the value directly for the current live selection. Offline
+snapshots omit ownership. Schema 7 drops both legacy personal-data caches
+during upgrade, including previously saved names.
 
 ## Structure
 
@@ -320,8 +304,9 @@ Google Gemini uses the generateContent API with the same GIS tools and defaults
 to `gemini-3.8-flash`. Get a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 The assistant uses the `foundation_models` and `apple_speech` packages from
-[jamiewest/core_ai](https://github.com/jamiewest/core_ai), pinned to a Git commit
-in `pubspec.yaml`. The on-device provider uses Apple's installed system model;
+[jamiewest/core_ai](https://github.com/jamiewest/core_ai). Speech is pinned in
+`pubspec.yaml`; Foundation Models is vendored at the same revision with a small
+[Xcode compatibility patch](third_party/foundation_models/README.atlas.md). The on-device provider uses Apple's installed system model;
 there is no separate model file to choose or bundle. The lower-level `core_ai`
 package loads custom `.aimodel` assets and is not needed for this conversation
 workflow. These plugin versions require Xcode 27 to build; local inference
@@ -390,18 +375,23 @@ Camera records are crowdsourced locations, not a complete inventory or live
 feeds. Lidar/elevation layers expose catalog metadata and map rendering;
 these tools do not read raster pixels, sample heights or retrieve point clouds.
 
-Before each assistant answer, GIS discovery automatically samples the drawn
-area (or the visible map extent). It walks available ArcGIS catalogs, including
-inactive layers, and looks for polygon parcel outlines without requiring a
-street address. Possible owner names retain their source URL, field and parcel
-ID; ambiguous names are labelled as candidates, not verified ownership.
-`discover_area_data` continues the scan in bounded batches and can inspect
-additional columns of a discovered layer. Samples contain at most five records
-per layer, so they are not a complete list of parcels or owners. Failed sources,
-unsupported services and partial scans are reported. Nonspatial tables expose
-their schema only until a verified join can associate records with the area.
-Discovery identifies outline sources; it does not automatically replace the
-configured parcel layer.
+**Data in this area** checks the drawn area or visible map after zooming in.
+Expand the row in the sidebar or compact Layers sheet to see populated layers,
+their publishers and the number of sampled records. Select one to draw its
+specific sublayer. **Check more layers** continues a partial scan. Public
+coverage and server availability vary by area.
+
+**Household education** ranks up to five tracts in the selected county by
+estimated households whose householder has a bachelor’s degree or higher.
+Select a tract to center the map. The figures come from ACS B25013 via Esri
+Living Atlas. Each result carries the available 90% margin of error. This
+comparison works without an AI provider or Census API key.
+
+The assistant reads schema, source URLs, sample counts and aggregate
+statistics. The app omits owner values and raw feature attributes from
+automatic context and tool results. Cloud chat requests explicit permission
+to share questions and map context, including selected addresses. Text a user
+enters into a question is sent to the chosen provider.
 
 Answers appear in the conversation, and drawn areas remain on the map.
 Census responses identify the source and configured dataset (`2023/acs/acs5`).

@@ -10,11 +10,11 @@ Implemented revision of the proposed “Detect parcel layers by schema + sample�
 - Count intersecting parcels inside the county envelope and apply a verified county-name/FIPS filter where present. Require at least 1,000 rows. Rank penalized coverage counts, then pagination, centroid support, host and URL. Near-tie bands are anchored to their highest score; pairwise “within 5%” comparators are not transitive.
 - Apply the county envelope to detected-source address and owner searches even without a county field. Downloads already use spatial bounds. This avoids unrestricted statewide searches, although a bounding rectangle is not an exact county boundary and can include neighboring parcels near borders.
 - Honor pagination and centroid capabilities. Unsupported offset pagination uses sorted object-ID slices, fails closed on an explicitly truncated ID response, and snapshot pages respect the published maximum record count. Polygon address positions use the server centroid or the polygon envelope's midpoint; these are representative positions, not independently surveyed address points.
-- Partition snapshots and owner caches by county, source URL and field mapping. Existing configured sources retain their original cache keys.
+- Partition snapshots by county, source URL and field mapping. Existing configured sources retain their original cache keys.
 - Persist versioned settings without a database migration. A manual choice beats automatic refresh. Cached sources load first; automatic entries older than 30 days refresh in the background. HTTP 4xx and invalid-field/query failures mark the matching cached entry stale for the next resolution. Forget suppresses automatic rediscovery for the current workspace session.
 - Guard adoption with generation tokens, and defer source adoption while a snapshot is importing. Manual source changes are serialized. Clear outstanding viewport, search, area, property and owner selection state when adopting.
 - Keep source provenance visible in the layer controls and assistant tools. Catalog service menus offer “Use as parcel source”; the source controls offer Forget. Manual selection still requires verification and the 1,000-row minimum.
-- Show manual inspection results in a dialog above the catalog sheet. The proposed root snackbar was obscured by the modal sheet in the desktop walkthrough. Owner subtitles use the actual publisher and only claim a cached result when it was restored from storage.
+- Show manual inspection results in a dialog above the catalog sheet. The proposed root snackbar was obscured by the modal sheet in the desktop walkthrough. Owner subtitles use the GIS publisher. Schema 7 removes previously stored names.
 - Preserve letters in normalized APNs, escape SQL values, and reject ambiguous or truncated owner responses. Pass state abbreviations through address displays, clipboard output, CSV exports and marker labels without adding state columns to stored address models.
 
 ## Implementation
@@ -59,8 +59,10 @@ ArcGIS capability behavior follows the official [layer metadata](https://develop
 - Harris's principal services timed out during inspection; Cuyahoga returned no qualifying schema/sample combination. These counties remain uncovered rather than claiming an unverified source.
 - Live checks exposed and drove fixes for shortlist crowding and missing Minnesota street-type/postal-community component names. King was rerun after the shortlist correction and selected the countywide public layer.
 
-The final Maricopa smoke check also resolved `702 S 114TH LN, AVONDALE, AZ 85323` to APN `10101019`, returned the published owner `NGUYEN AN K/NHAN`, and read 164 addresses from a small surrounding envelope.
+The final Maricopa smoke check also resolved `702 S 114TH LN, AVONDALE, AZ 85323` to APN `10101019`, confirmed a populated owner field, and read 164 addresses from a small surrounding envelope.
 
 ## Owner provenance verification on 2026-09-27
 
-A fresh direct query to `gis.maricopa.gov/arcgis/rest/services/IndividualService/Parcel/MapServer/1/query` for APN `10101019` returned `702 S 114TH LN`, `AVONDALE`, ZIP `85323`, and `OwnerName: NGUYEN AN K/NHAN`. A read-only inspection of the running app's SQLite cache found exactly one matching owner row, scoped to `us:az_maricopa`, that layer's query URL and field mapping. Its stored source URL was the same Maricopa layer; no Riverside cache row matched this APN. Detected sources read the published GIS owner attribute directly, without an assessor-site scraper. The earlier Riverside attribution was a hardcoded UI subtitle, not the source of the owner result.
+The Maricopa parcel service returned a populated owner field from its published
+GIS layer. The property inspector now labels that publisher. The previous
+verification used a local cache that was removed in schema 7.

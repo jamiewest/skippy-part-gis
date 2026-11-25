@@ -32,7 +32,7 @@ Add a `CountySource` entry with the county's address and parcel query
 endpoints, the `outFields` each layer needs, and its five-digit `fips`. Reuse
 the `id`, `displayName`, `initialCenter`, and `extent` already in
 `CaliforniaCounties`; the id in particular scopes offline snapshots and
-owner-cache rows, so it must never change once shipped.
+saved boundaries, so it must never change once shipped.
 
 Boundaries need no work: every county reads its polygon from the California
 State Geoportal's `CA_Counties` layer under `boundaryFilter: "FIPS='<nnn>'"`,
@@ -96,17 +96,11 @@ the fallback is most needed.
 
 The two are not interchangeable and the map renders them differently.
 
-- Return `null` when the source answered and had no unambiguous match. The
-  result is cached, so the property is not rechecked on every selection.
-- Throw when the source could not be reached, parsed, or refused the request.
-  The repository then falls back to any previously saved answer rather than
-  blanking an owner the map already showed.
-
-### Caching
-
-Address and parcel selections share a cache key when their parcel IDs match.
-A lookup reads cached results only for the current layer URL, including when
-the layer is offline. The property card labels cached names as saved locally.
+- Return `null` when a source answers with no unambiguous owner match.
+- Throw on a publisher or parsing failure so the inspector can offer a retry.
+- Keep actual owner values in the live selection. Schema names and sampled
+  coverage are sufficient for discovery. Exclude owner columns from offline
+  snapshots and omit raw rows from all assistant payloads.
 
 ## 4. Legal and licensing
 
