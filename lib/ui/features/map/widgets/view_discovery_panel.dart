@@ -29,7 +29,10 @@ class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Material(type: MaterialType.transparency, child: _contents());
+
+  Widget _contents() {
     final model = widget.model;
     if (!model.overlaysAvailable) {
       return const ListTile(
