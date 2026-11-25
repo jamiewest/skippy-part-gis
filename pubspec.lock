@@ -641,11 +641,9 @@ packages:
   foundation_models:
     dependency: "direct main"
     description:
-      path: "packages/foundation_models"
-      ref: "24a0a12af1001fc780758578b30cbfaf55eccca6"
-      resolved-ref: "24a0a12af1001fc780758578b30cbfaf55eccca6"
-      url: "https://github.com/jamiewest/core_ai.git"
-    source: git
+      path: "third_party/foundation_models"
+      relative: true
+    source: path
     version: "0.1.0"
   fuchsia_remote_debug_protocol:
     dependency: transitive

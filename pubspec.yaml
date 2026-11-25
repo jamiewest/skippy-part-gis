@@ -62,12 +62,10 @@ dependencies:
   anthropic_sdk_dart: ^6.0.0
   extensions: ^0.6.0
   extensions_flutter: ^0.5.0
-  # Apple bindings from core_ai, pinned so CI uses the same native bridge.
+  # Apple bindings from core_ai. The local Foundation Models copy fixes
+  # missing Vision types in the pinned bridge; see third_party/foundation_models/README.atlas.md.
   foundation_models:
-    git:
-      url: https://github.com/jamiewest/core_ai.git
-      ref: 24a0a12af1001fc780758578b30cbfaf55eccca6
-      path: packages/foundation_models
+    path: third_party/foundation_models
   apple_speech:
     git:
       url: https://github.com/jamiewest/core_ai.git
