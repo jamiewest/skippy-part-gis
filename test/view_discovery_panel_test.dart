@@ -13,6 +13,7 @@ import 'package:riverside_atlas/data/services/household_education.dart';
 import 'package:riverside_atlas/data/services/map_assistant_tools.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
+import 'package:riverside_atlas/domain/models/address.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/overlay_feature_inspector.dart';
 import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
@@ -157,6 +158,50 @@ void main() {
       await tester.tap(find.byTooltip('Clear filter'));
       await tester.pumpAndSettle();
       expect(find.byType(CheckboxListTile), findsNWidgets(5));
+    },
+  );
+
+  test(
+    'selecting a feature replaces a property and selecting an address replaces the feature',
+    () {
+      final model = buildFakeMapViewModel();
+      addTearDown(model.dispose);
+      const point = LatLng(38, -90);
+      const address = Address(
+        objectId: 42,
+        sourceId: 42,
+        fullAddress: '1200 Market',
+        houseNumber: 1200,
+        streetName: 'Market',
+        streetType: 'St',
+        unit: '',
+        city: 'St Louis',
+        zipCode: '',
+        apn: 'P1',
+        addressType: '',
+        numberOfUnits: 0,
+        position: point,
+      );
+      final service = CatalogService.fromDiscovery({
+        'sourceUrl': 'https://example.test/rest/services/Civic/MapServer/0',
+        'layer': 'Civic buildings',
+      })!;
+      model.toggleOverlay(service);
+      model.activeOverlays.single.features = const [
+        OverlayFeature(
+          rings: [],
+          paths: [],
+          points: [point],
+          attributes: {'SITEADDR': '1200 Market'},
+        ),
+      ];
+      model.selectAddress(address);
+      expect(model.identifyOverlayAt(point, tolerance: .001), isTrue);
+      expect(model.identifiedOverlay, isNotNull);
+      expect(model.selectedAddress, isNull);
+      model.selectAddress(address);
+      expect(model.selectedAddress, address);
+      expect(model.identifiedOverlay, isNull);
     },
   );
 

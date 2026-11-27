@@ -105,6 +105,8 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           if (_identified != null) {
             _surface = _PhoneSurface.overlay;
             _fraction = .5;
+          } else if (_surface == _PhoneSurface.overlay) {
+            _surface = null;
           }
         }
         final routeOpen = model.routing?.panelOpen ?? false;

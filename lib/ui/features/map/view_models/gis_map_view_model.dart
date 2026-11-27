@@ -687,6 +687,7 @@ final class GisMapViewModel extends ChangeNotifier {
 
   /// Selects [address] and clears a parcel selection.
   void selectAddress(Address address) {
+    _identifiedOverlay = null;
     _selectedAddress = address;
     _selectedParcel = null;
     _searchResults = const [];
@@ -732,6 +733,7 @@ final class GisMapViewModel extends ChangeNotifier {
     };
     final parcel = await repository.hitTest(point);
     if (parcel != null && generation == _ownerLookupGeneration) {
+      _identifiedOverlay = null;
       _selectedParcel = parcel;
       _selectedAddress = null;
       _propertyOwnership = null;
@@ -914,7 +916,8 @@ final class GisMapViewModel extends ChangeNotifier {
           color: overlay.color,
           feature: feature,
         );
-        notifyListeners();
+        // Release the previous property and invalidate any pending owner lookup.
+        clearSelection();
         return true;
       }
     }

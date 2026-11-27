@@ -196,7 +196,11 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Text(
-                  more
+                  checked == 0
+                      ? (more
+                            ? 'More catalog entries are available to check.'
+                            : 'No queryable layers were checked in this area.')
+                      : more
                       ? 'No features found in the layers checked so far.'
                       : 'No features found in the layers checked here.',
                   style: theme.textTheme.bodySmall,
