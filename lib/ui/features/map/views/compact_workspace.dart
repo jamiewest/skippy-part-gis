@@ -610,7 +610,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     _PhoneSurface.overlay =>
       model.identifiedOverlay == null
           ? const SizedBox.shrink()
-          : _OverlayIdentifyCard(
+          : OverlayFeatureInspector(
               identified: model.identifiedOverlay!,
               onClose: () {
                 model.clearIdentifiedOverlay();
@@ -676,6 +676,14 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
         ViewDiscoveryPanel(
           key: ObjectKey(model),
           model: model,
+          zoomHere: () {
+            final camera = widget.mapController.camera;
+            widget.mapController.move(
+              camera.center,
+              math.max(10.0, camera.zoom),
+            );
+            _close();
+          },
           showPlace: (point) {
             widget.mapController.move(point, 14);
             _close();

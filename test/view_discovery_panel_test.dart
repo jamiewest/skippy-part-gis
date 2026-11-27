@@ -12,6 +12,9 @@ import 'package:riverside_atlas/data/services/county_source.dart';
 import 'package:riverside_atlas/data/services/household_education.dart';
 import 'package:riverside_atlas/data/services/map_assistant_tools.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
+import 'package:riverside_atlas/domain/models/catalog_layer.dart';
+import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
+import 'package:riverside_atlas/ui/features/map/widgets/overlay_feature_inspector.dart';
 import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/view_discovery_panel.dart';
 
@@ -48,8 +51,11 @@ void main() {
           home: Scaffold(
             body: ListenableBuilder(
               listenable: model,
-              builder: (_, _) =>
-                  ViewDiscoveryPanel(model: model, showPlace: (_) {}),
+              builder: (_, _) => ViewDiscoveryPanel(
+                model: model,
+                zoomHere: () {},
+                showPlace: (_) {},
+              ),
             ),
           ),
         ),
@@ -66,8 +72,6 @@ void main() {
         ],
       });
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Data in this area'));
-      await tester.pumpAndSettle();
       expect(find.text('Old city'), findsNothing);
       await tester.tap(find.text('City parks'));
       await tester.pumpAndSettle();
@@ -75,6 +79,127 @@ void main() {
         model.activeOverlays.single.featureQueries.single.path,
         '/rest/services/Parks/MapServer/7/query',
       );
+    },
+  );
+
+  testWidgets(
+    'preview prioritizes parcels, filters all findings and switches a layer off again',
+    (tester) async {
+      final names = ['Zoning', 'Parks', 'Roads', 'Schools', 'Tax parcels'];
+      final model = buildFakeMapViewModel(
+        scanSources: ({sourceUrl, fieldOffset = 0}) async => {
+          'layersInspected': 8,
+          'findings': [
+            for (final name in names)
+              {
+                'layer': name,
+                'publisher': name == 'Roads' ? 'Transportation' : 'County GIS',
+                'parcelOutlineCandidate': name == 'Tax parcels',
+                'sampleCount': 3,
+                'sourceUrl':
+                    'https://example.test/rest/services/Test/MapServer/${names.indexOf(name)}',
+              },
+          ],
+        },
+      );
+      addTearDown(model.dispose);
+      var zooms = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: model,
+              builder: (_, _) => ListView(
+                children: [
+                  ViewDiscoveryPanel(
+                    model: model,
+                    showPlace: (_) {},
+                    zoomHere: () => zooms++,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Zoom into this view'));
+      expect(zooms, 1);
+      model.updateViewport(first, 13);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+            .map((item) => (item.title! as Text).data),
+        ['Tax parcels', 'Parks', 'Roads'],
+      );
+      await tester.tap(find.text('View all 5 layers'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Transportation');
+      await tester.pumpAndSettle();
+      expect(find.byType(CheckboxListTile), findsOneWidget);
+      await tester.tap(find.text('Roads'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isTrue,
+      );
+      expect(
+        find.byKey(
+          ValueKey('overlay-status-${model.activeOverlays.single.id}'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Roads'));
+      await tester.pumpAndSettle();
+      expect(model.activeOverlays, isEmpty);
+      await tester.tap(find.byTooltip('Clear filter'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CheckboxListTile), findsNWidgets(5));
+    },
+  );
+
+  testWidgets(
+    'feature inspector filters names and values locally and resets for another feature',
+    (tester) async {
+      Future<void> inspect(String value) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OverlayFeatureInspector(
+              identified: OverlayIdentification(
+                title: 'Civic buildings',
+                color: Colors.green,
+                feature: OverlayFeature(
+                  rings: const [],
+                  paths: const [],
+                  points: const [],
+                  attributes: {
+                    'SITEADDR': value,
+                    'EMPTY_FIELD': null,
+                    for (var i = 1; i <= 8; i++) 'FIELD_$i': 'Value $i',
+                  },
+                ),
+              ),
+              onClose: () {},
+            ),
+          ),
+        ),
+      );
+      await inspect('1200 Market');
+      await tester.enterText(find.byType(TextField), 'market');
+      await tester.pump();
+      expect(find.text('1 of 9 fields'), findsOneWidget);
+      expect(find.text('SITEADDR'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'field_5');
+      await tester.pump();
+      expect(find.text('Value 5'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'not a match');
+      await tester.pump();
+      expect(find.text('No matching fields or values.'), findsOneWidget);
+      await inspect('City park');
+      expect(find.text('9 populated fields'), findsOneWidget);
+      expect(find.text('EMPTY_FIELD'), findsNothing);
     },
   );
 
@@ -116,6 +241,7 @@ void main() {
           home: Scaffold(
             body: ViewDiscoveryPanel(
               model: model,
+              zoomHere: () {},
               showPlace: (point) => selected = point,
             ),
           ),
@@ -123,7 +249,7 @@ void main() {
       );
       await tester.tap(find.text('Household education'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('2617 households ± 523'), findsOneWidget);
+      expect(find.textContaining('2,617 households ± 523'), findsOneWidget);
       await tester.tap(find.text('Census Tract 406.09'));
       expect(selected, const LatLng(33.91, -117.63));
       final workspace = MapWorkspace()..attach(model, CountySources.riverside);

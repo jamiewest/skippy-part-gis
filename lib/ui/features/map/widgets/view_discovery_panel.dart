@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/data/services/household_education.dart';
-import 'package:riverside_atlas/domain/models/catalog_layer.dart';
+import 'package:riverside_atlas/ui/features/map/widgets/populated_layers_card.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 
 /// Discovery lives in the layers workspace so zooming never opens a popup.
@@ -10,9 +10,11 @@ class ViewDiscoveryPanel extends StatefulWidget {
     super.key,
     required this.model,
     required this.showPlace,
+    required this.zoomHere,
   });
   final GisMapViewModel model;
   final ValueChanged<LatLng> showPlace;
+  final VoidCallback zoomHere;
 
   @override
   State<ViewDiscoveryPanel> createState() => _ViewDiscoveryPanelState();
@@ -41,57 +43,11 @@ class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
         subtitle: Text('Switch to Live to check publishers.'),
       );
     }
-    final page = model.discoveryPage;
-    final rows = (page?['findings'] as List? ?? const [])
-        .whereType<Map>()
-        .toList();
-    final checking = model.scanningSources;
-    final failures = page?['failedRequests'] as int? ?? 0;
-    final more = page?['hasMore'] == true;
-    final subtitle = checking
-        ? 'Checking published layers…'
-        : page == null
-        ? 'Zoom in to discover layers here'
-        : page['status'] == 'unavailable'
-        ? 'Publishers could not be reached'
-        : '${rows.length} populated ${rows.length == 1 ? 'layer' : 'layers'} · ${page['layersInspected'] ?? 0} checked';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (model.scanSources != null)
-          ExpansionTile(
-            key: const PageStorageKey('view-discovery'),
-            leading: const Icon(Icons.travel_explore),
-            title: const Text('Data in this area'),
-            subtitle: Text(subtitle),
-            children: [
-              if (page?['county'] case final String region)
-                ListTile(
-                  dense: true,
-                  title: Text(region),
-                  subtitle: Text(
-                    model.areaSelection == null
-                        ? 'Current map view'
-                        : 'Drawn area',
-                  ),
-                ),
-              for (final row in rows) _finding(model, row),
-              if (failures > 0)
-                ListTile(
-                  dense: true,
-                  subtitle: Text(
-                    '$failures publisher requests failed. Coverage is incomplete.',
-                  ),
-                ),
-              if (more || failures > 0 || page?['status'] == 'unavailable')
-                TextButton(
-                  onPressed: checking
-                      ? null
-                      : () => model.refreshDiscovery(nextPage: true),
-                  child: Text(more ? 'Check more layers' : 'Check again'),
-                ),
-            ],
-          ),
+          PopulatedLayersCard(model: model, zoomHere: widget.zoomHere),
         if (model.loadEducation != null)
           ExpansionTile(
             key: const PageStorageKey('household-education'),
@@ -138,8 +94,30 @@ class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
                           ListTile(
                             dense: true,
                             title: Text(tract.name),
-                            subtitle: Text(
-                              '${tract.households} households${tract.margin == null ? '' : ' ± ${tract.margin}'}',
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${MaterialLocalizations.of(context).formatDecimal(tract.households)} households${tract.margin == null ? '' : ' ± ${MaterialLocalizations.of(context).formatDecimal(tract.margin!)}'}',
+                                ),
+                                if (report.tracts.first.households > 0)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: ExcludeSemantics(
+                                      child: LinearProgressIndicator(
+                                        value:
+                                            (tract.households /
+                                                    report
+                                                        .tracts
+                                                        .first
+                                                        .households)
+                                                .clamp(0, 1),
+                                        minHeight: 3,
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                             trailing: tract.center == null
                                 ? null
@@ -155,27 +133,6 @@ class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
             ],
           ),
       ],
-    );
-  }
-
-  Widget _finding(GisMapViewModel model, Map row) {
-    final layer = CatalogService.fromDiscovery(row);
-    final active = layer != null && model.isOverlayActive(layer);
-    final fields = (row['ownerFields'] as List? ?? const []).join(', ');
-    final count = row['sampleCount'];
-    return ListTile(
-      dense: true,
-      title: Text(row['layer']?.toString() ?? 'Published layer'),
-      subtitle: Text(
-        "${row['publisher']} · $count${row['sampleLimited'] == true ? '+' : ''} sampled${fields.isEmpty ? '' : '\nOwner field: $fields'}",
-      ),
-      trailing: layer == null
-          ? null
-          : Icon(
-              active ? Icons.layers : Icons.add_to_photos_outlined,
-              semanticLabel: active ? 'Remove from map' : 'Show on map',
-            ),
-      onTap: layer == null ? null : () => model.toggleOverlay(layer),
     );
   }
 }

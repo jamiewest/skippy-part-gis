@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/ui/features/map/widgets/overlay_feature_inspector.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/view_discovery_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_builder_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_map_layer.dart';
@@ -1078,6 +1079,10 @@ class _ToolsContent extends StatelessWidget {
           ViewDiscoveryPanel(
             key: ObjectKey(viewModel),
             model: viewModel,
+            zoomHere: () {
+              final camera = mapController.camera;
+              mapController.move(camera.center, math.max(10.0, camera.zoom));
+            },
             showPlace: (point) => mapController.move(point, 14),
           ),
         _SectionLabel(label: 'DATA SOURCE', icon: Icons.storage_outlined),
@@ -2793,7 +2798,7 @@ class _MapSurface extends StatelessWidget {
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {},
-                          child: _OverlayIdentifyCard(
+                          child: OverlayFeatureInspector(
                             identified: identified,
                             onClose: viewModel.clearIdentifiedOverlay,
                           ),
@@ -2910,87 +2915,6 @@ class _MapSurface extends StatelessWidget {
           LatLng(boundary.bounds.north, boundary.bounds.east),
         ),
         padding: const EdgeInsets.all(48),
-      ),
-    );
-  }
-}
-
-/// The attributes of one tapped overlay feature.
-///
-/// Deliberately a plain field/value list: this app has not read the schema of
-/// an arbitrary county layer, so it shows what the publisher published rather
-/// than inventing labels for it.
-class _OverlayIdentifyCard extends StatelessWidget {
-  const _OverlayIdentifyCard({required this.identified, required this.onClose});
-
-  final OverlayIdentification identified;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fields = identified.fields;
-    return Card(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ListTile(
-            leading: Icon(Icons.circle, size: 14, color: identified.color),
-            title: Text(
-              identified.title,
-              style: theme.textTheme.titleSmall,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: IconButton(
-              icon: const Icon(Icons.close),
-              tooltip: 'Dismiss',
-              onPressed: onClose,
-            ),
-          ),
-          const Divider(height: 1),
-          Flexible(
-            child: fields.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      'This feature carries no attributes.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  )
-                : ListView.separated(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: fields.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 2),
-                    itemBuilder: (context, index) {
-                      final (:field, :value) = fields[index];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 2,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              field,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            SelectableText(
-                              value,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
       ),
     );
   }
