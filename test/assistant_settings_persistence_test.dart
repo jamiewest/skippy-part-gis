@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -32,6 +34,48 @@ void main() {
     assistant.removeListener(listener);
     return assistant;
   }
+
+  test(
+    'native Mac keeps API keys in memory and never accesses legacy Keychain entries',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      SharedPreferences.setMockInitialValues({});
+      const secure = FlutterSecureStorage();
+      await secure.write(
+        key: 'atlas.assistant.v1.openai',
+        value: 'old-keychain-entry',
+      );
+      final first = await launch();
+      expect(first.storageError, isNull);
+      expect(first.settingsFor(AssistantProvider.openai).apiKey, 'preset');
+      await first.configure(
+        const AssistantSettings(
+          provider: AssistantProvider.openai,
+          apiKey: 'session-test-secret',
+          model: 'custom-model',
+        ),
+      );
+      expect(first.settings!.apiKey, 'session-test-secret');
+      expect(
+        await secure.read(key: 'atlas.assistant.v1.openai'),
+        'old-keychain-entry',
+      );
+      expect(await secure.read(key: 'atlas.assistant.v1.selected'), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in prefs.getKeys()) {
+        expect(
+          prefs.get(key).toString(),
+          isNot(contains('session-test-secret')),
+        );
+      }
+      final next = await launch();
+      expect(next.settings!.provider, AssistantProvider.openai);
+      expect(next.settings!.model, 'custom-model');
+      expect(next.settings!.apiKey, 'preset');
+      expect(next.storageError, isNull);
+    },
+  );
 
   test(
     'restores separate keys, models and selected provider after restart',

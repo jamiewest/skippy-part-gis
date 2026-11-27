@@ -89,7 +89,15 @@ final class MapAssistant extends ChangeNotifier {
       final saved = await _settingsStore!.load();
       if (_disposed) return;
       for (final settings in saved.settings) {
-        _providerSettings[settings.provider] = settings;
+        _providerSettings[settings.provider] =
+            AssistantSettingsStore.sessionKeysOnly
+            ? AssistantSettings(
+                provider: settings.provider,
+                model: settings.model,
+                appleCloud: settings.appleCloud,
+                apiKey: settingsFor(settings.provider).apiKey,
+              )
+            : settings;
       }
       _settings = settingsFor(saved.selected ?? _settings!.provider);
     } on Object {

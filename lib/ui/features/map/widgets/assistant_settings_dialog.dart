@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/data/services/assistant_settings_store.dart';
 import 'package:flutter/material.dart';
 import 'package:riverside_atlas/domain/models/assistant_settings.dart';
 
@@ -83,9 +84,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'API keys and settings are saved on this device and restored '
-                  'when you reopen Atlas. Clear the key and apply to remove it.',
+                Text(
+                  AssistantSettingsStore.sessionKeysOnly
+                      ? 'API keys entered here last until you quit Atlas. Your provider and model are remembered.'
+                      : 'API keys and settings are saved on this device and restored when you reopen Atlas. Clear the key and apply to remove it.',
                 ),
               ],
               const SizedBox(height: 12),

@@ -58,9 +58,6 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
   /// Both outlive a county switch, which is why the workspace handle exists:
   /// the tools are built once at startup and must still answer about whatever
   /// county is open now.
-  late final MapAssistant? _assistant = widget.dependencies != null
-      ? null
-      : widget.services.getRequiredService<MapAssistant>();
   late final MapWorkspace? _workspace = widget.dependencies != null
       ? null
       : widget.services.getRequiredService<MapWorkspace>();
@@ -105,7 +102,9 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
       home: GisMapScreen(
         key: ValueKey('${_county.id}:$_hasSelectedCounty'),
         viewModel: _viewModel,
-        assistant: _assistant,
+        assistantFactory: widget.dependencies == null
+            ? () => widget.services.getRequiredService<MapAssistant>()
+            : null,
         initialCenter: _county.initialCenter,
         initialBounds: _hasSelectedCounty ? _county.extent : _unitedStates,
         countySelection: CountySelection(

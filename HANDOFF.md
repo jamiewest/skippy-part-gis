@@ -21,7 +21,7 @@ The implementation branch is `gis/map-first-discovery` on `origin`. Start a clea
 | `lib/app/atlas_assistant.dart` and `lib/data/services/map_assistant_tools.dart` | Provider context, schema-level evidence and aggregate queries |
 | `lib/data/database/app_database.dart` | Drift schema 7 removes both legacy owner-related tables on upgrade |
 
-Owner values stay in the local inspector. Local overlay inspection can display source attributes. Cloud prompts can contain user-written text, selected addresses, parcel IDs and map geography. Cloud chat asks permission for the named provider. New tool results need the same field-level review as automatic context.
+Owner values stay in the local inspector. Local overlay inspection can display source attributes. Cloud prompts can contain user-written text, selected addresses, parcel IDs and map geography. The map initializes AI only when chat opens. On macOS provider and model preferences use ordinary preferences. User-entered API keys live only in memory. Atlas never reads, writes, migrates or deletes legacy login Keychain entries on macOS. Cloud chat asks permission for the named provider. New tool results need the same field-level review as automatic context.
 
 ## Verification
 

@@ -102,6 +102,7 @@ class GisMapScreen extends StatefulWidget {
     this.enableBaseMap = true,
     this.googleSearchViewBuilder,
     this.assistant,
+    this.assistantFactory,
     super.key,
   });
 
@@ -138,6 +139,9 @@ class GisMapScreen extends StatefulWidget {
   /// controls and drawing gestures remain accessible.
   final MapAssistant? assistant;
 
+  /// Resolves the production assistant and its saved credentials on opening chat.
+  final MapAssistant Function()? assistantFactory;
+
   @override
   State<GisMapScreen> createState() => _GisMapScreenState();
 }
@@ -148,6 +152,11 @@ class _GisMapScreenState extends State<GisMapScreen> {
   final FocusNode _searchFocus = FocusNode();
   _WebSearchRequest? _webSearch;
   bool _assistantOpen = false;
+  bool get _hasAssistant =>
+      widget.assistant != null || widget.assistantFactory != null;
+  MapAssistant? _resolvedAssistant;
+  MapAssistant get _chatAssistant =>
+      widget.assistant ?? (_resolvedAssistant ??= widget.assistantFactory!());
   final AssistantComposer _composer = AssistantComposer();
   CountyOption? _viewportCounty;
 
@@ -196,8 +205,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final assistant = widget.assistant;
-    if (assistant == null) {
+    if (!_hasAssistant) {
       return _workspace();
     }
     return LayoutBuilder(
@@ -220,7 +228,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                 width: panelWidth,
                 child: SafeArea(
                   child: AssistantPanel(
-                    assistant: assistant,
+                    assistant: _chatAssistant,
                     composer: _composer,
                     onClose: () => setState(() => _assistantOpen = false),
                   ),
@@ -244,8 +252,8 @@ class _GisMapScreenState extends State<GisMapScreen> {
   }
 
   Future<void> _openPhoneAssistant() async {
-    final assistant = widget.assistant;
-    if (assistant == null) return;
+    if (!_hasAssistant) return;
+    final assistant = _chatAssistant;
     FocusManager.instance.primaryFocus?.unfocus();
     await Navigator.of(context).push<void>(
       WorkspaceLayout.route(
@@ -330,7 +338,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                 // A narrow workspace on a large screen is one sharing the
                 // screen with docked chat, which is already open.
                 return _CompactWorkspace(
-                  onAssistant: widget.assistant == null || !phone
+                  onAssistant: !_hasAssistant || !phone
                       ? null
                       : _openPhoneAssistant,
                   viewModel: widget.viewModel,

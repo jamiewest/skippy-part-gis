@@ -7,13 +7,51 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/app/app.dart';
+import 'package:riverside_atlas/app/theme.dart';
 import 'package:riverside_atlas/app/dependencies.dart';
 import 'package:riverside_atlas/data/database/app_database.dart';
 import 'package:riverside_atlas/data/services/county_source.dart';
 import 'package:riverside_atlas/ui/features/map/views/gis_map_screen.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/county_menu_button.dart';
 
+import 'package:riverside_atlas/ui/features/map/view_models/map_assistant.dart';
+import 'support/fake_map_repositories.dart';
+
 void main() {
+  testWidgets('opening the map does not initialize the AI provider', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final model = buildFakeMapViewModel();
+    final assistant = MapAssistant(unavailableReason: 'Test provider');
+    addTearDown(model.dispose);
+    addTearDown(assistant.dispose);
+    var resolutions = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AtlasTheme.light,
+        home: GisMapScreen(
+          viewModel: model,
+          enableBaseMap: false,
+          assistantFactory: () {
+            resolutions++;
+            return assistant;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(resolutions, 0);
+    await tester.tap(find.byKey(const Key('open-assistant-button')));
+    await tester.pump();
+    expect(resolutions, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('Atlas opens on the US, then frames a selected county', (
     tester,
   ) async {

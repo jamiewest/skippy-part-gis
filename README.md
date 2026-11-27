@@ -291,11 +291,11 @@ are required. Click the settings button beside the dropdown to enter an API
 key and optional model for Anthropic, OpenAI, or Google Gemini. Apple uses the on-device
 model without a key and reports whether it is ready.
 
-Settings and keys are saved per provider and restored when Atlas reopens,
-including the last selected provider. Credentials use Apple Keychain on macOS
-and iOS, and encrypted browser storage on the web (HTTPS or localhost). Clear
-a provider’s key and apply to remove it. Storage failures are shown in the
-assistant panel. Applying
+On macOS, Atlas stores provider and model preferences in macOS preferences.
+Keys entered in the panel stay in memory until quit. Opening the map, opening
+chat, applying settings and switching providers do not access the login
+Keychain. On iOS, credentials use Keychain. Web builds use encrypted browser
+storage on HTTPS or localhost. Applying
 settings or switching providers starts a fresh conversation; switching is
 disabled while an answer or dictation is in progress. OpenAI uses the Responses
 API with the same GIS tools and instructions as the other providers. Its
