@@ -91,8 +91,7 @@ final class CatalogService {
 
   /// Human-readable title: the last path segment, de-punctuated.
   String get title {
-    if (layerTitle case final label?) return label;
-    final leaf = name.split('/').last;
+    final leaf = layerTitle ?? name.split('/').last;
     final spaced = leaf
         .replaceAll('_', ' ')
         .replaceAllMapped(RegExp(r'(?<=[a-z])(?=[A-Z])'), (_) => ' ')

@@ -86,7 +86,7 @@ void main() {
   testWidgets(
     'preview prioritizes parcels, filters all findings and switches a layer off again',
     (tester) async {
-      final names = ['Zoning', 'Parks', 'Roads', 'Schools', 'Tax parcels'];
+      final names = ['Zoning', 'Parks', 'Roads', 'Schools', 'Tax_parcels'];
       final model = buildFakeMapViewModel(
         scanSources: ({sourceUrl, fieldOffset = 0}) async => {
           'layersInspected': 8,
@@ -95,7 +95,7 @@ void main() {
               {
                 'layer': name,
                 'publisher': name == 'Roads' ? 'Transportation' : 'County GIS',
-                'parcelOutlineCandidate': name == 'Tax parcels',
+                'parcelOutlineCandidate': name == 'Tax_parcels',
                 'sampleCount': 3,
                 'sourceUrl':
                     'https://example.test/rest/services/Test/MapServer/${names.indexOf(name)}',

@@ -55,7 +55,9 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
           });
     final many = findings.length > previewCount;
     final searching = many && _showAll;
-    final query = searching ? _filter.text.trim().toLowerCase() : '';
+    final query = searching
+        ? _filter.text.trim().toLowerCase().replaceAll('_', ' ')
+        : '';
     final filtered = findings.where(
       (row) =>
           query.isEmpty ||
@@ -63,7 +65,10 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
             row['layer'],
             row['publisher'],
             ...(row['ownerFields'] as List? ?? []),
-          ].any((v) => v.toString().toLowerCase().contains(query)),
+          ].any(
+            (v) =>
+                v.toString().toLowerCase().replaceAll('_', ' ').contains(query),
+          ),
     );
     final visible = searching ? filtered : filtered.take(previewCount);
     final failures = page?['failedRequests'] as int? ?? 0;
@@ -238,7 +243,7 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
         .where((o) => o.id == layer?.id)
         .firstOrNull;
     final owners = (row['ownerFields'] as List? ?? []).join(', ');
-    final name = row['layer']?.toString() ?? 'Published layer';
+    final name = layer?.title ?? row['layer']?.toString() ?? 'Published layer';
     final count = row['sampleCount'] as int?;
     final details = [
       if (row['publisher'] case final String publisher) publisher,
