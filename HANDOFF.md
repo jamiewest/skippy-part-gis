@@ -6,7 +6,7 @@ The implementation branch is `gis/map-first-discovery` on `origin`. Start a clea
 
 ## What users can do
 
-- Zoom into a US area. **Data in this area** in the desktop sidebar or compact Layers sheet checks live public GIS services. An area drawn on the map takes precedence. Expand the results to see publishers and sampled features. Select a layer to draw its specific ArcGIS sublayer, then click features for attributes. A failed request, a partial scan and a layer with zero features have distinct meanings.
+- Zoom into a US area. **Data in this area** in the desktop sidebar or compact Layers sheet checks live public GIS services. An area drawn on the map takes precedence. The first three populated layers appear automatically, with possible parcel outlines first. Use **View all** to filter longer lists by layer or publisher. Check a layer to draw its specific ArcGIS sublayer and see its drawing status. Click a feature to inspect it. For records with eight or more populated fields, search field names or values locally. Selecting a new feature replaces the previous inspector. A failed request, a partial scan and a layer with zero features have distinct meanings.
 - Select St. Louis city, enable parcel boundaries and inspect City Hall at 1200 Market St. The city and neighboring county use separate public layers. Street addresses and an explicitly published owner are read from the selected source. Riverside retains parcel and situs inspection. There is no secondary owner search.
 - Expand **Household education** for the selected county. Select one of the five highest estimated counts to center its tract. The panel and the assistant tool `rank_householder_education` use the same keyless service. The measure is a household whose **householder** has a bachelor’s degree or higher. The geography is a Census tract. Uncertainty is a 90% margin of error. A separate drawn-area ACS profile still uses a Census API key.
 
@@ -16,7 +16,9 @@ The implementation branch is `gis/map-first-discovery` on `origin`. Start a clea
 | --- | --- |
 | `lib/data/services/focused_gis_discovery.dart` | Bounded ArcGIS traversal, field metadata, geometry checks, sampled counts and incomplete coverage |
 | `lib/ui/features/map/view_models/gis_map_view_model.dart` | Debounced discovery, stale result handling, live selection and individual sublayer toggles |
-| `lib/ui/features/map/widgets/view_discovery_panel.dart` | Desktop and compact controls and tract navigation |
+| `lib/ui/features/map/widgets/view_discovery_panel.dart` | Desktop and compact controls and tract comparisons |
+| `lib/ui/features/map/widgets/populated_layers_card.dart` | Preview, filtering, visibility and drawing status for discovered sublayers |
+| `lib/ui/features/map/widgets/overlay_feature_inspector.dart` | Local field and value search for a selected map feature |
 | `lib/data/services/household_education.dart` | ArcGIS tract query, release attribution, estimated household counts, margins and centroids |
 | `lib/app/atlas_assistant.dart` and `lib/data/services/map_assistant_tools.dart` | Provider context, schema-level evidence and aggregate queries |
 | `lib/data/database/app_database.dart` | Drift schema 7 removes both legacy owner-related tables on upgrade |
@@ -25,7 +27,7 @@ Owner values stay in the local inspector. Local overlay inspection can display s
 
 ## Verification
 
-A clean checkout passed static analysis and all 468 Flutter tests on macOS on November 27, 2026. The rebuilt app launched, opened chat and applied provider settings without a Keychain prompt. The native release build was exercised with the assistant closed. Selecting Riverside tract 406.09 moved the map and found three populated layers among six checked. Nearby-county suggestions now respect the active county outline at local zoom.
+A clean checkout passed static analysis and all 471 Flutter tests on macOS on November 27, 2026. The rebuilt app launched, opened chat and applied provider settings without a Keychain prompt. The native release build was exercised with the assistant closed. Selecting Riverside tract 406.09 moved the map and found three populated layers among six checked. The design walkthrough drew the Riverside parcel sublayer and displayed its 1,200-feature limit. Clicking a polygon opened a record with ten populated fields, and filtering updated the matching-field count. On a subsequent live scan one publisher request failed, while the parcel layer remained available to draw.
 
 Flutter produced an ad hoc local bundle with a valid App.framework and a stale signature on the containing bundle. Re-signing the preview's outer bundle with its original entitlements passed `codesign --verify --deep --strict`. Distribution signing and TestFlight upload are separate release steps. To reproduce the build, use the commands in `AGENTS.md`.
 
