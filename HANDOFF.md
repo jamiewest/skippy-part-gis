@@ -25,7 +25,7 @@ Owner values stay in the local inspector. Local overlay inspection can display s
 
 ## Verification
 
-A clean checkout passed static analysis and all 466 Flutter tests on macOS on November 25, 2026. The native release build was exercised with the assistant closed. Selecting Riverside tract 406.09 moved the map and found three populated layers among six checked. Nearby-county suggestions now respect the active county outline at local zoom.
+A clean checkout passed static analysis and all 468 Flutter tests on macOS on November 27, 2026. The rebuilt app launched, opened chat and applied provider settings without a Keychain prompt. The native release build was exercised with the assistant closed. Selecting Riverside tract 406.09 moved the map and found three populated layers among six checked. Nearby-county suggestions now respect the active county outline at local zoom.
 
 Flutter produced an ad hoc local bundle with a valid App.framework and a stale signature on the containing bundle. Re-signing the preview's outer bundle with its original entitlements passed `codesign --verify --deep --strict`. Distribution signing and TestFlight upload are separate release steps. To reproduce the build, use the commands in `AGENTS.md`.
 
