@@ -160,7 +160,14 @@ class _GisMapScreenState extends State<GisMapScreen> {
     if (selection == null) {
       return;
     }
-    final over = selection.countyAt(center);
+    // County rectangles overlap. Prefer the selected county's published
+    // polygon and suppress suggestions at regional and national scales.
+    final activeBoundary = widget.viewModel.boundary;
+    final localView = _mapController.camera.zoom >= 9;
+    final withinActive =
+        (activeBoundary?.contains(center) ??
+        widget.viewModel.countyExtent.contains(center));
+    final over = localView && !withinActive ? selection.countyAt(center) : null;
     final offer = over == null || over.id == selection.activeId ? null : over;
     if (offer?.id == _viewportCounty?.id) {
       return;

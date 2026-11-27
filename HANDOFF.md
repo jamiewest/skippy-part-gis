@@ -25,7 +25,9 @@ Owner values stay in the local inspector. Local overlay inspection can display s
 
 ## Verification
 
-A clean checkout passed static analysis and all 466 Flutter tests on macOS on November 25, 2026. The native release build was also exercised. To reproduce the build, use the commands in `AGENTS.md`.
+A clean checkout passed static analysis and all 466 Flutter tests on macOS on November 25, 2026. The native release build was exercised with the assistant closed. Selecting Riverside tract 406.09 moved the map and found three populated layers among six checked. Nearby-county suggestions now respect the active county outline at local zoom.
+
+Flutter produced an ad hoc local bundle with a valid App.framework and a stale signature on the containing bundle. Re-signing the preview's outer bundle with its original entitlements passed `codesign --verify --deep --strict`. Distribution signing and TestFlight upload are separate release steps. To reproduce the build, use the commands in `AGENTS.md`.
 
 A live City Hall query returned one polygon with a situs address and a populated owner field. Both St. Louis services advertised polygon geometry and an explicit owner field. A live Riverside County comparison returned tract 406.09 first, with 2,617 estimated households and a margin of 523. The publisher identified its release as 2019–2023. Values and service availability can change.
 

@@ -44,6 +44,7 @@ void main() {
       map.mapController!.camera.visibleBounds.contains(const LatLng(25, -80)),
       isTrue,
     );
+    expect(find.textContaining('Switch to '), findsNothing);
     // Selecting even the already-active data county leaves the national view.
     await tester.tap(find.byType(CountyMenuButton));
     await tester.pump();
