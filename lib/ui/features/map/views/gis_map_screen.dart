@@ -59,9 +59,6 @@ const _tabletBreakpoint = 744.0;
 
 const _defaultCenter = LatLng(33.9806, -117.3755);
 
-/// Width of the property card floating over the map.
-const _selectionCardWidth = 360.0;
-
 @immutable
 class _WebSearchRequest {
   const _WebSearchRequest({required this.query, required this.searchSubject});
@@ -234,17 +231,6 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     onClose: () => setState(() => _assistantOpen = false),
                   ),
                 ),
-              )
-            else
-              Positioned(
-                right: 16,
-                bottom: 16,
-                child: FloatingActionButton.small(
-                  key: const Key('open-assistant-button'),
-                  tooltip: 'Ask about the map',
-                  onPressed: () => setState(() => _assistantOpen = true),
-                  child: const Icon(Icons.auto_awesome_outlined),
-                ),
               ),
           ],
         );
@@ -282,6 +268,10 @@ class _GisMapScreenState extends State<GisMapScreen> {
     );
   }
 
+  VoidCallback? get _openDesktopAssistant => !_hasAssistant || _assistantOpen
+      ? null
+      : () => setState(() => _assistantOpen = true);
+
   Widget _workspace({bool phone = false}) {
     return CallbackShortcuts(
       bindings: {
@@ -299,6 +289,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                 if (constraints.maxWidth >= _desktopBreakpoint &&
                     constraints.maxHeight >= _desktopMinHeight) {
                   return _DesktopWorkspace(
+                    onAssistant: _openDesktopAssistant,
                     viewModel: widget.viewModel,
                     countySelection: widget.countySelection,
                     initialCenter: widget.initialCenter,
@@ -319,6 +310,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                 if (constraints.maxWidth >= _tabletBreakpoint &&
                     constraints.maxHeight >= _desktopMinHeight) {
                   return _TabletWorkspace(
+                    onAssistant: _openDesktopAssistant,
                     viewModel: widget.viewModel,
                     countySelection: widget.countySelection,
                     initialCenter: widget.initialCenter,
@@ -398,6 +390,13 @@ class _GisMapScreenState extends State<GisMapScreen> {
       widget.viewModel.setAreaSelectMode(false);
       return;
     }
+    if (_searchFocus.hasFocus) {
+      _searchController.clear();
+      widget.viewModel.clearSearch();
+      _searchFocus.unfocus();
+      return;
+    }
+    widget.viewModel.clearIdentifiedOverlay();
     widget.viewModel.clearSelection();
   }
 }
@@ -405,6 +404,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
 class _DesktopWorkspace extends StatelessWidget {
   const _DesktopWorkspace({
     required this.viewModel,
+    required this.onAssistant,
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
@@ -421,6 +421,7 @@ class _DesktopWorkspace extends StatelessWidget {
     required this.onCloseWebSearch,
   });
 
+  final VoidCallback? onAssistant;
   final GisMapViewModel viewModel;
   final CountySelection? countySelection;
   final LatLng initialCenter;
@@ -453,6 +454,9 @@ class _DesktopWorkspace extends StatelessWidget {
                 SizedBox(
                   width: paneWidth,
                   child: _ControlPane(
+                    onAssistant: onAssistant,
+                    onWebSearch: onWebSearch,
+                    countyCenter: initialCenter,
                     mapController: mapController,
                     viewModel: viewModel,
                     countySelection: countySelection,
@@ -475,8 +479,6 @@ class _DesktopWorkspace extends StatelessWidget {
                     viewportCounty: viewportCounty,
                     onCenterChanged: onCenterChanged,
                     enableBaseMap: enableBaseMap,
-                    onWebSearch: onWebSearch,
-                    showSelectionCard: true,
                   ),
                 ),
                 ClipRect(
@@ -524,6 +526,7 @@ class _DesktopWorkspace extends StatelessWidget {
 class _TabletWorkspace extends StatelessWidget {
   const _TabletWorkspace({
     required this.viewModel,
+    required this.onAssistant,
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
@@ -540,6 +543,7 @@ class _TabletWorkspace extends StatelessWidget {
     required this.onCloseWebSearch,
   });
 
+  final VoidCallback? onAssistant;
   final GisMapViewModel viewModel;
   final CountySelection? countySelection;
   final LatLng initialCenter;
@@ -574,6 +578,9 @@ class _TabletWorkspace extends StatelessWidget {
                     SizedBox(
                       width: paneWidth,
                       child: _ControlPane(
+                        onAssistant: onAssistant,
+                        onWebSearch: onWebSearch,
+                        countyCenter: initialCenter,
                         mapController: mapController,
                         viewModel: viewModel,
                         countySelection: countySelection,
@@ -600,8 +607,6 @@ class _TabletWorkspace extends StatelessWidget {
                         viewportCounty: viewportCounty,
                         onCenterChanged: onCenterChanged,
                         enableBaseMap: enableBaseMap,
-                        onWebSearch: onWebSearch,
-                        showSelectionCard: true,
                       ),
                     ),
                   ],
@@ -703,18 +708,33 @@ class _WebSearchSideSheet extends StatelessWidget {
   }
 }
 
+enum _WorkspaceSection {
+  explore('Explore'),
+  layers('Layers'),
+  offline('Downloads');
+
+  const _WorkspaceSection(this.label);
+  final String label;
+}
+
 class _ControlPane extends StatefulWidget {
   const _ControlPane({
+    required this.countyCenter,
     required this.viewModel,
+    required this.onAssistant,
     required this.mapController,
     required this.countySelection,
     required this.searchController,
     required this.searchFocus,
     required this.onAddressSelected,
+    required this.onWebSearch,
     this.dense = false,
   });
 
+  final ValueChanged<_WebSearchRequest> onWebSearch;
+  final VoidCallback? onAssistant;
   final GisMapViewModel viewModel;
+  final LatLng countyCenter;
   final MapController mapController;
   final CountySelection? countySelection;
   final TextEditingController searchController;
@@ -733,22 +753,43 @@ class _ControlPane extends StatefulWidget {
 }
 
 class _ControlPaneState extends State<_ControlPane> {
-  /// Whether the layer catalogue has taken over the pane.
-  ///
-  /// The catalogue opens here rather than as a sheet over the map: switching
-  /// a layer on is only worth something if the map it lands on stays in
-  /// view. As a sheet it covered nine tenths of the map, and every layer
-  /// meant closing it to look and reopening it to try the next.
+  late _WorkspaceSection _section = _hasDiscovery
+      ? _WorkspaceSection.explore
+      : _WorkspaceSection.layers;
+  bool get _hasDiscovery =>
+      widget.viewModel.scanSources != null ||
+      widget.viewModel.loadEducation != null;
   bool _catalogOpen = false;
+  bool _editingSearch = false;
+  AreaShape? _hiddenArea;
 
   void _setCatalogOpen(bool open) => setState(() => _catalogOpen = open);
+
+  void _navigate(_WorkspaceSection section) {
+    final model = widget.viewModel;
+    widget.searchFocus.unfocus();
+    widget.searchController.clear();
+    model.clearSearch();
+    model.clearSelection();
+    model.clearIdentifiedOverlay();
+    setState(() {
+      _section = section;
+      _catalogOpen = false;
+      _editingSearch = false;
+      _hiddenArea = model.areaSelection?.shape;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final viewModel = widget.viewModel;
     final dense = widget.dense;
-    return ColoredBox(
+    final inspecting =
+        viewModel.selectedAddress != null ||
+        viewModel.selectedParcel != null ||
+        viewModel.identifiedOverlay != null;
+    return Material(
       color: scheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -756,7 +797,7 @@ class _ControlPaneState extends State<_ControlPane> {
           Padding(
             padding: dense
                 ? const EdgeInsets.fromLTRB(20, 10, 20, 8)
-                : const EdgeInsets.fromLTRB(24, 24, 24, 12),
+                : const EdgeInsets.fromLTRB(18, 16, 18, 12),
             child: _BrandHeader(
               mode: viewModel.mode,
               countyName: viewModel.countyName,
@@ -765,48 +806,80 @@ class _ControlPaneState extends State<_ControlPane> {
               dense: dense,
             ),
           ),
-          if (_catalogOpen)
-            Expanded(
-              // The pane paints its colour with a ColoredBox, which would
-              // hide the list's ink; the catalogue's rows need a Material.
-              child: Material(
-                type: MaterialType.transparency,
-                child: LayerCatalogSheet(
-                  key: const Key('pane-layer-catalog'),
-                  viewModel: viewModel,
-                  onClose: () => _setCatalogOpen(false),
-                ),
-              ),
-            )
-          else ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: _SearchField(
-                controller: widget.searchController,
-                focusNode: widget.searchFocus,
-                viewModel: viewModel,
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _SearchField(
+              controller: widget.searchController,
+              focusNode: widget.searchFocus,
+              viewModel: viewModel,
+              onEdited: () => setState(() {
+                _editingSearch = true;
+                _catalogOpen = false;
+              }),
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                child: _PaneBody(
-                  mapController: widget.mapController,
-                  // Keyed by the rectangle itself, not by whether there is one,
-                  // so a second area drawn while the first is listed replaces
-                  // the list rather than pouring new rows into it at the old
-                  // scroll position.
-                  key: ValueKey((
-                    viewModel.searchResults.isNotEmpty,
-                    viewModel.areaSelection?.bounds.west,
-                    viewModel.areaSelection?.bounds.south,
-                    viewModel.areaSelection?.bounds.east,
-                    viewModel.areaSelection?.bounds.north,
-                  )),
-                  viewModel: viewModel,
-                  onAddressSelected: widget.onAddressSelected,
-                  onOpenCatalog: () => _setCatalogOpen(true),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              dense ? 4 : 12,
+              16,
+              dense ? 4 : 12,
+            ),
+            child: SegmentedButton<_WorkspaceSection>(
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              segments: [
+                for (final section in _WorkspaceSection.values)
+                  ButtonSegment(value: section, label: Text(section.label)),
+              ],
+              selected: {_section},
+              onSelectionChanged: (value) =>
+                  _navigate(value.firstOrNull ?? _section),
+              emptySelectionAllowed: true,
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: _catalogOpen && !inspecting
+                ? Material(
+                    type: MaterialType.transparency,
+                    child: LayerCatalogSheet(
+                      key: const Key('pane-layer-catalog'),
+                      viewModel: viewModel,
+                      onClose: () => _setCatalogOpen(false),
+                    ),
+                  )
+                : _PaneBody(
+                    section: _section,
+                    countyCenter: widget.countyCenter,
+                    searchQuery: _editingSearch && widget.searchFocus.hasFocus
+                        ? widget.searchController.text.trim()
+                        : '',
+                    hiddenArea: _hiddenArea,
+                    onShowArea: () => setState(() => _hiddenArea = null),
+                    mapController: widget.mapController,
+                    viewModel: viewModel,
+                    onWebSearch: widget.onWebSearch,
+                    onAddressSelected: (address) {
+                      setState(() => _editingSearch = false);
+                      widget.onAddressSelected(address);
+                    },
+                    onOpenCatalog: () => _setCatalogOpen(true),
+                  ),
+          ),
+          if (widget.onAssistant case final open?) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('open-assistant-button'),
+                  onPressed: open,
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                  label: const Text('Ask about the map'),
                 ),
               ),
             ),
@@ -886,11 +959,22 @@ class _BrandHeader extends StatelessWidget {
           message: mode == DataMode.live
               ? 'Using live county data'
               : 'Using a local snapshot',
-          child: Badge(
-            backgroundColor: mode == DataMode.live
-                ? theme.colorScheme.tertiary
-                : theme.colorScheme.secondary,
-            smallSize: 10,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.circle,
+                size: 7,
+                color: mode == DataMode.live
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.secondary,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                mode == DataMode.live ? 'Live' : 'Offline',
+                style: theme.textTheme.labelMedium,
+              ),
+            ],
           ),
         ),
       ],
@@ -903,11 +987,13 @@ class _SearchField extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.viewModel,
+    this.onEdited,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final GisMapViewModel viewModel;
+  final VoidCallback? onEdited;
 
   @override
   Widget build(BuildContext context) {
@@ -916,7 +1002,7 @@ class _SearchField extends StatelessWidget {
     // taking the space where the clear button appears once there is text.
     final showShortcutHint = Theme.of(context).platform == TargetPlatform.macOS;
     return Material(
-      elevation: 3,
+      elevation: 0,
       shadowColor: Colors.black.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(20),
       child: TextField(
@@ -925,9 +1011,12 @@ class _SearchField extends StatelessWidget {
         focusNode: focusNode,
         textInputAction: TextInputAction.search,
         textCapitalization: TextCapitalization.characters,
-        onChanged: viewModel.search,
+        onChanged: (value) {
+          onEdited?.call();
+          viewModel.search(value);
+        },
         decoration: InputDecoration(
-          hintText: 'Search a ${viewModel.countyName} address',
+          hintText: 'Find an address',
           prefixIcon: const Icon(Icons.search),
           suffixIcon: viewModel.isSearching
               ? const Padding(
@@ -941,7 +1030,7 @@ class _SearchField extends StatelessWidget {
               ? (showShortcutHint
                     ? Tooltip(
                         message: 'Press ⌘K to search',
-                        child: const Icon(Icons.keyboard_command_key, size: 18),
+                        child: const Center(widthFactor: 1, child: Text('⌘K')),
                       )
                     : null)
               : IconButton(
@@ -965,9 +1054,20 @@ class _PaneBody extends StatelessWidget {
     required this.mapController,
     required this.onAddressSelected,
     this.onOpenCatalog,
-    super.key,
+    required this.section,
+    required this.countyCenter,
+    required this.searchQuery,
+    required this.hiddenArea,
+    required this.onShowArea,
+    required this.onWebSearch,
   });
 
+  final LatLng countyCenter;
+  final _WorkspaceSection section;
+  final String searchQuery;
+  final AreaShape? hiddenArea;
+  final VoidCallback onShowArea;
+  final ValueChanged<_WebSearchRequest> onWebSearch;
   final GisMapViewModel viewModel;
   final MapController mapController;
   final ValueChanged<Address> onAddressSelected;
@@ -975,18 +1075,47 @@ class _PaneBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (viewModel.searchResults.isNotEmpty) {
+    if (searchQuery.isNotEmpty) {
+      if (viewModel.isSearching || viewModel.searchResults.isEmpty) {
+        return ListTile(
+          leading: const Icon(Icons.search),
+          title: Text(
+            searchQuery.length < 2
+                ? 'Enter at least two characters'
+                : viewModel.isSearching
+                ? 'Searching addresses…'
+                : 'No matching addresses',
+          ),
+          subtitle: viewModel.isSearching || searchQuery.length < 2
+              ? null
+              : Text(
+                  'Try a street name or house number in ${viewModel.countyName}.',
+                ),
+        );
+      }
       return _SearchResults(
         results: viewModel.searchResults,
         stateCode: viewModel.stateCode,
         onSelected: onAddressSelected,
       );
     }
-    // The selected property is no longer shown here: it floats over the map
-    // beside the parcel it describes. The pane carries the drawn area's
-    // address list instead, which is a list and belongs in a list-shaped
-    // space.
-    if (viewModel.areaSelection case final selection?) {
+    if (viewModel.identifiedOverlay case final identified?) {
+      return Align(
+        alignment: Alignment.topCenter,
+        child: OverlayFeatureInspector(
+          identified: identified,
+          onClose: viewModel.clearIdentifiedOverlay,
+        ),
+      );
+    }
+    if (viewModel.selectedAddress != null || viewModel.selectedParcel != null) {
+      return SingleChildScrollView(
+        key: const Key('sidebar-property-inspector'),
+        child: _SelectionCard(viewModel: viewModel, onWebSearch: onWebSearch),
+      );
+    }
+    if (viewModel.areaSelection case final selection?
+        when selection.shape != hiddenArea) {
       return AreaResultsPanel(
         viewModel: viewModel,
         selection: selection,
@@ -994,6 +1123,9 @@ class _PaneBody extends StatelessWidget {
       );
     }
     return _ToolsContent(
+      onShowArea: onShowArea,
+      section: section,
+      countyCenter: countyCenter,
       mapController: mapController,
       viewModel: viewModel,
       onOpenCatalog: onOpenCatalog,
@@ -1020,7 +1152,7 @@ class _SearchResults extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
           child: Text(
-            '${results.length} matching addresses',
+            '${results.length} matching ${results.length == 1 ? 'address' : 'addresses'}',
             style: Theme.of(context).textTheme.labelLarge,
           ),
         ),
@@ -1061,8 +1193,14 @@ class _ToolsContent extends StatelessWidget {
     required this.viewModel,
     required this.mapController,
     this.onOpenCatalog,
+    required this.section,
+    required this.onShowArea,
+    required this.countyCenter,
   });
 
+  final VoidCallback onShowArea;
+  final LatLng countyCenter;
+  final _WorkspaceSection section;
   final GisMapViewModel viewModel;
   final MapController mapController;
   final VoidCallback? onOpenCatalog;
@@ -1072,135 +1210,167 @@ class _ToolsContent extends StatelessWidget {
     return ListView(
       // Keeps the scroll position while the layer catalogue has the pane, so
       // coming back from it lands on the card that opened it.
-      key: const PageStorageKey('pane-tools'),
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+      key: PageStorageKey(section),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        if (viewModel.scanSources != null || viewModel.loadEducation != null)
-          ViewDiscoveryPanel(
-            key: ObjectKey(viewModel),
-            model: viewModel,
-            zoomHere: () {
-              final camera = mapController.camera;
-              mapController.move(camera.center, math.max(10.0, camera.zoom));
-            },
-            showPlace: (point) => mapController.move(point, 14),
-          ),
-        _SectionLabel(label: 'DATA SOURCE', icon: Icons.storage_outlined),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<DataMode>(
-            key: const Key('data-mode-control'),
-            segments: const [
-              ButtonSegment(
-                value: DataMode.live,
-                icon: Icon(Icons.cloud_outlined),
-                label: Text('Live'),
+        if (section == _WorkspaceSection.explore) ...[
+          if (viewModel.areaSelection case final area?)
+            ListTile(
+              key: const Key('reopen-area-results'),
+              leading: const Icon(Icons.highlight_alt_outlined),
+              title: Text(areaSelectionHeadline(area)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onShowArea,
+            ),
+          if (viewModel.scanSources != null || viewModel.loadEducation != null)
+            ViewDiscoveryPanel(
+              key: ObjectKey(viewModel),
+              model: viewModel,
+              zoomLabel: 'Explore ${viewModel.countyName}',
+              zoomHere: () {
+                final camera = mapController.camera;
+                mapController.move(
+                  viewModel.countyExtent.contains(camera.center)
+                      ? camera.center
+                      : countyCenter,
+                  10,
+                );
+              },
+              showPlace: (point) => mapController.move(point, 14),
+            ),
+          if (viewModel.portals.isNotEmpty)
+            _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog)
+          else if (viewModel.scanSources == null &&
+              viewModel.loadEducation == null)
+            const ListTile(
+              leading: Icon(Icons.explore_outlined),
+              title: Text('No discovery sources available'),
+              subtitle: Text(
+                'Open Layers to view the map layers for this county.',
               ),
-              ButtonSegment(
-                value: DataMode.offline,
-                icon: Icon(Icons.offline_pin_outlined),
-                label: Text('Offline'),
-              ),
-            ],
-            selected: {viewModel.mode},
-            onSelectionChanged: (selection) {
-              viewModel.setMode(selection.first);
-            },
-          ),
-        ),
-        const SizedBox(height: 24),
-        _SectionLabel(label: 'MAP LAYERS', icon: Icons.layers_outlined),
-        if (viewModel.parcelSourceLabel != null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: viewModel.forgetParcelSource,
-              child: const Text('Forget parcel source'),
+            ),
+        ],
+        if (section == _WorkspaceSection.offline) ...[
+          _SectionLabel(label: 'DATA SOURCE', icon: Icons.storage_outlined),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<DataMode>(
+              key: const Key('data-mode-control'),
+              segments: const [
+                ButtonSegment(
+                  value: DataMode.live,
+                  icon: Icon(Icons.cloud_outlined),
+                  label: Text('Live'),
+                ),
+                ButtonSegment(
+                  value: DataMode.offline,
+                  icon: Icon(Icons.offline_pin_outlined),
+                  label: Text('Offline'),
+                ),
+              ],
+              selected: {viewModel.mode},
+              onSelectionChanged: (selection) {
+                viewModel.setMode(selection.first);
+              },
             ),
           ),
-        const SizedBox(height: 10),
-        if (viewModel.coverageMessage case final message?) ...[
-          _CoverageNotice(message: message),
-          const SizedBox(height: 10),
         ],
-        Card(
-          child: Column(
-            children: [
-              _LayerSwitch(
-                key: const Key('address-layer-switch'),
-                icon: Icons.home_work_outlined,
-                title: 'Address points',
-                subtitle: viewModel.parcelsAvailable
-                    ? (viewModel.parcelSourceLabel == null
-                          ? 'Select a marker to inspect its address'
-                          : 'From ${viewModel.parcelSourceLabel}')
-                    : 'No public address layer covers this county',
-                value: viewModel.addressesVisible,
-                onChanged: viewModel.parcelsAvailable
-                    ? viewModel.setAddressesVisible
-                    : null,
+        if (section == _WorkspaceSection.layers) ...[
+          _SectionLabel(label: 'MAP LAYERS', icon: Icons.layers_outlined),
+          if (viewModel.parcelSourceLabel != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: viewModel.forgetParcelSource,
+                child: const Text('Forget parcel source'),
               ),
-              const Divider(height: 1, indent: 58),
-              _ParcelLayerSwitch(
-                viewModel: viewModel,
-                mapController: mapController,
-                title: 'Parcel boundaries',
-              ),
-              const Divider(height: 1, indent: 58),
-              _LayerSwitch(
-                key: const Key('alpr-layer-switch'),
-                icon: Icons.videocam_outlined,
-                title: 'License-plate readers',
-                subtitle: viewModel.alprCamerasAvailable
-                    ? 'Flock and other ALPRs from OpenStreetMap'
-                    : 'Live mode only; not stored in snapshots',
-                value: viewModel.alprCamerasVisible,
-                onChanged: viewModel.alprCamerasAvailable
-                    ? viewModel.setAlprCamerasVisible
-                    : null,
-              ),
-              const Divider(height: 1, indent: 58),
-              _LayerSwitch(
-                key: const Key('boundary-layer-switch'),
-                icon: Icons.polyline_outlined,
-                title: 'County boundary',
-                subtitle: '${viewModel.countyName} limits',
-                value: viewModel.boundaryVisible,
-                onChanged: viewModel.setBoundaryVisible,
-              ),
-            ],
-          ),
-        ),
-        if (viewModel.portals.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          _SectionLabel(
-            label: 'COUNTY MAP LAYERS',
-            icon: Icons.layers_outlined,
-          ),
+            ),
           const SizedBox(height: 10),
-          _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog),
-        ],
-        if (viewModel.imageryAvailable) ...[
-          const SizedBox(height: 24),
-          _SectionLabel(
-            label: 'HISTORICAL IMAGERY',
-            icon: Icons.satellite_alt_outlined,
+          if (viewModel.coverageMessage case final message?) ...[
+            _CoverageNotice(message: message),
+            const SizedBox(height: 10),
+          ],
+          Card(
+            child: Column(
+              children: [
+                _LayerSwitch(
+                  key: const Key('address-layer-switch'),
+                  icon: Icons.home_work_outlined,
+                  title: 'Address points',
+                  subtitle: viewModel.parcelsAvailable
+                      ? (viewModel.parcelSourceLabel == null
+                            ? 'Select a marker to inspect its address'
+                            : 'From ${viewModel.parcelSourceLabel}')
+                      : 'No public address layer covers this county',
+                  value: viewModel.addressesVisible,
+                  onChanged: viewModel.parcelsAvailable
+                      ? viewModel.setAddressesVisible
+                      : null,
+                ),
+                const Divider(height: 1, indent: 58),
+                _ParcelLayerSwitch(
+                  viewModel: viewModel,
+                  mapController: mapController,
+                  title: 'Parcel boundaries',
+                ),
+                const Divider(height: 1, indent: 58),
+                _LayerSwitch(
+                  key: const Key('alpr-layer-switch'),
+                  icon: Icons.videocam_outlined,
+                  title: 'License-plate readers',
+                  subtitle: viewModel.alprCamerasAvailable
+                      ? 'Flock and other ALPRs from OpenStreetMap'
+                      : 'Live mode only; not stored in snapshots',
+                  value: viewModel.alprCamerasVisible,
+                  onChanged: viewModel.alprCamerasAvailable
+                      ? viewModel.setAlprCamerasVisible
+                      : null,
+                ),
+                const Divider(height: 1, indent: 58),
+                _LayerSwitch(
+                  key: const Key('boundary-layer-switch'),
+                  icon: Icons.polyline_outlined,
+                  title: 'County boundary',
+                  subtitle: '${viewModel.countyName} limits',
+                  value: viewModel.boundaryVisible,
+                  onChanged: viewModel.setBoundaryVisible,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          _ImageryCard(viewModel: viewModel),
+          if (viewModel.portals.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            _SectionLabel(
+              label: 'COUNTY MAP LAYERS',
+              icon: Icons.layers_outlined,
+            ),
+            const SizedBox(height: 10),
+            _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog),
+          ],
+          if (viewModel.imageryAvailable) ...[
+            const SizedBox(height: 24),
+            _SectionLabel(
+              label: 'HISTORICAL IMAGERY',
+              icon: Icons.satellite_alt_outlined,
+            ),
+            const SizedBox(height: 10),
+            _ImageryCard(viewModel: viewModel),
+          ],
         ],
-        if (viewModel.parcelsAvailable) ...[
-          const SizedBox(height: 24),
-          _SectionLabel(
-            label: 'OFFLINE SNAPSHOT',
-            icon: Icons.download_outlined,
-          ),
-          const SizedBox(height: 10),
-          _SnapshotCard(viewModel: viewModel),
+        if (section == _WorkspaceSection.offline) ...[
+          if (viewModel.parcelsAvailable) ...[
+            const SizedBox(height: 24),
+            _SectionLabel(
+              label: 'OFFLINE SNAPSHOT',
+              icon: Icons.download_outlined,
+            ),
+            const SizedBox(height: 10),
+            _SnapshotCard(viewModel: viewModel),
+          ],
+          const SizedBox(height: 20),
+          _SourceNotice(countyName: viewModel.countyName),
         ],
-        const SizedBox(height: 20),
-        _SourceNotice(countyName: viewModel.countyName),
       ],
     );
   }
@@ -1301,11 +1471,7 @@ class _CatalogCardState extends State<_CatalogCard> {
           ListTile(
             key: const Key('open-layer-catalog'),
             leading: const Icon(Icons.travel_explore_outlined),
-            title: Text(
-              active.isEmpty
-                  ? 'Browse published layers'
-                  : '${active.length} on',
-            ),
+            title: const Text('Browse published layers'),
             subtitle: Text(_catalogSummary(viewModel, localCount, wideCount)),
             trailing: const Icon(Icons.chevron_right),
             onTap:
@@ -1813,10 +1979,10 @@ class _SelectionCard extends StatelessWidget {
     );
     final theme = Theme.of(context);
     return Card(
-      elevation: compact ? 0 : 5,
-      margin: compact ? EdgeInsets.zero : null,
-      color: compact ? theme.colorScheme.surface : null,
-      shape: compact ? const RoundedRectangleBorder() : null,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.surface,
+      shape: const RoundedRectangleBorder(),
       shadowColor: Colors.black.withValues(alpha: 0.15),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
@@ -2360,8 +2526,6 @@ class _MapSurface extends StatelessWidget {
     required this.viewportCounty,
     required this.onCenterChanged,
     required this.enableBaseMap,
-    required this.onWebSearch,
-    this.showSelectionCard = false,
     this.compact = false,
     this.onDrawn,
     this.draftArea,
@@ -2393,14 +2557,6 @@ class _MapSurface extends StatelessWidget {
 
   final bool enableBaseMap;
 
-  /// Opens the search panel for a property shown in the floating card.
-  final ValueChanged<_WebSearchRequest> onWebSearch;
-
-  /// Whether the selected property floats over the map here.
-  ///
-  /// The desktop layout shows it here; the compact layout has its own place
-  /// for it at the bottom of the screen, clear of the thumb.
-  final bool showSelectionCard;
   final bool compact;
   final ValueChanged<AreaShape>? onDrawn;
   final AreaShape? draftArea;
@@ -2444,7 +2600,7 @@ class _MapSurface extends StatelessWidget {
             padding: const EdgeInsets.all(32),
           );
 
-    return Stack(
+    final canvas = Stack(
       children: [
         FlutterMap(
           key: const Key('riverside-map'),
@@ -2687,6 +2843,20 @@ class _MapSurface extends StatelessWidget {
                 reserved: overlayPadding,
                 managedPanel: compact,
               ),
+            if (!compact)
+              Scalebar(
+                alignment: Alignment.bottomLeft,
+                padding: const EdgeInsets.fromLTRB(16, 0, 0, 28),
+                length: ScalebarLength.s,
+                textStyle: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface,
+                  backgroundColor: theme.colorScheme.surface,
+                ),
+                strokeWidth: 2,
+                lineColor: theme.colorScheme.onSurface,
+              ),
             _MapAttribution(
               imagery: viewModel.selectedImagery,
               creditsOpenStreetMapData:
@@ -2698,7 +2868,7 @@ class _MapSurface extends StatelessWidget {
         // On a phone the buttons give way to a draft being edited and to a
         // sheet tall enough that they would sit on it. They stay otherwise:
         // they are the only zoom a VoiceOver user has.
-        if (!compact || (draftArea == null && _roomForMapButtons(context)))
+        if (compact && draftArea == null && _roomForMapButtons(context))
           Positioned(
             right: overlayPadding.right + (compact ? 12 : 18),
             top: overlayPadding.top + (compact ? 12 : 18),
@@ -2788,48 +2958,6 @@ class _MapSurface extends StatelessWidget {
                     const SizedBox(height: 8),
                     _AreaResultsPill(selection: area, onPressed: openResults),
                   ],
-                if (viewModel.identifiedOverlay case final identified?
-                    when !compact)
-                  Flexible(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: SizedBox(
-                        width: _selectionCardWidth,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {},
-                          child: OverlayFeatureInspector(
-                            identified: identified,
-                            onClose: viewModel.clearIdentifiedOverlay,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (showSelectionCard &&
-                    (viewModel.selectedAddress != null ||
-                        viewModel.selectedParcel != null))
-                  Flexible(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: SizedBox(
-                        width: _selectionCardWidth,
-                        // The map is directly underneath: without this, a tap on
-                        // the card's background falls through and selects the
-                        // parcel it is covering.
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {},
-                          child: SingleChildScrollView(
-                            child: _SelectionCard(
-                              viewModel: viewModel,
-                              onWebSearch: onWebSearch,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),
@@ -2872,6 +3000,24 @@ class _MapSurface extends StatelessWidget {
           ),
       ],
     );
+    return Column(
+      children: [
+        if (!compact)
+          _WorkspaceMapToolbar(
+            model: viewModel,
+            areaActive: viewModel.areaSelectMode,
+            countyName: viewModel.countyName,
+            setAreaActive: viewModel.setAreaSelectMode,
+            onFit: () => _fitBoundary(boundary),
+            zoom: (delta) {
+              final camera = mapController.camera;
+              mapController.move(camera.center, camera.zoom + delta);
+            },
+          ),
+        if (!compact) const Divider(height: 1),
+        Expanded(child: canvas),
+      ],
+    );
   }
 
   /// Identifies an overlay feature under the tap, or selects a parcel.
@@ -2905,14 +3051,12 @@ class _MapSurface extends StatelessWidget {
   }
 
   void _fitBoundary(RegionBoundary? boundary) {
-    if (boundary == null) {
-      return;
-    }
+    final extent = boundary?.bounds ?? viewModel.countyExtent;
     mapController.fitCamera(
       CameraFit.bounds(
         bounds: LatLngBounds(
-          LatLng(boundary.bounds.south, boundary.bounds.west),
-          LatLng(boundary.bounds.north, boundary.bounds.east),
+          LatLng(extent.south, extent.west),
+          LatLng(extent.north, extent.east),
         ),
         padding: const EdgeInsets.all(48),
       ),
@@ -3085,6 +3229,226 @@ class _ClusterMarker extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _MapLegend extends StatefulWidget {
+  const _MapLegend({required this.model});
+  final GisMapViewModel model;
+
+  @override
+  State<_MapLegend> createState() => _MapLegendState();
+}
+
+class _MapLegendState extends State<_MapLegend> {
+  final _menu = MenuController();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final model = widget.model;
+    final colors = theme.extension<MapColors>()!;
+    final entries = <(String, IconData, Color)>[
+      if (model.boundaryVisible)
+        ('County boundary', Icons.more_horiz, colors.boundary),
+      if (model.addressesVisible)
+        ('Address points', Icons.circle, colors.address),
+      if (model.parcelsVisible)
+        ('Parcel boundaries', Icons.crop_square, colors.parcel),
+      if (model.alprCamerasVisible)
+        ('License-plate readers', Icons.videocam_outlined, colors.alprCamera),
+      if (model.selectedImagery case final imagery?)
+        (
+          '${imagery.year} aerial imagery',
+          Icons.satellite_alt_outlined,
+          theme.colorScheme.onSurfaceVariant,
+        ),
+      for (final overlay in model.activeOverlays)
+        (
+          overlay.service.title,
+          overlay.isImagery ? Icons.image_outlined : Icons.layers_outlined,
+          overlay.isImagery
+              ? theme.colorScheme.onSurfaceVariant
+              : overlay.color,
+        ),
+    ];
+    return MenuAnchor(
+      controller: _menu,
+      menuChildren: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _menu.close,
+            },
+            child: Focus(
+              autofocus: true,
+              child: Semantics(
+                header: true,
+                child: Text('Map legend', style: theme.textTheme.titleSmall),
+              ),
+            ),
+          ),
+        ),
+        if (entries.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text('Base map only'),
+          ),
+        for (final (label, icon, color) in entries)
+          SizedBox(
+            width: 240,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(icon, color: color, size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(label, style: theme.textTheme.bodyMedium),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+      builder: (_, controller, _) => IconButton(
+        tooltip: 'Map legend',
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: const Icon(Icons.format_list_bulleted, size: 19),
+      ),
+    );
+  }
+}
+
+class _WorkspaceMapToolbar extends StatelessWidget {
+  const _WorkspaceMapToolbar({
+    required this.model,
+    required this.areaActive,
+    required this.countyName,
+    required this.setAreaActive,
+    required this.zoom,
+    required this.onFit,
+  });
+
+  final GisMapViewModel model;
+  final bool areaActive;
+  final String countyName;
+  final ValueChanged<bool> setAreaActive;
+  final ValueChanged<double> zoom;
+  final VoidCallback onFit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      child: LayoutBuilder(
+        builder: (context, size) {
+          final labels =
+              size.maxWidth >=
+              700 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 2);
+          Widget tool(
+            String label,
+            IconData icon,
+            bool selected,
+            VoidCallback action,
+            String tooltip, {
+            Key? key,
+          }) {
+            final style = TextButton.styleFrom(
+              minimumSize: const Size(40, 40),
+              backgroundColor: selected
+                  ? theme.colorScheme.secondaryContainer
+                  : null,
+              foregroundColor: selected
+                  ? theme.colorScheme.onSecondaryContainer
+                  : theme.colorScheme.onSurfaceVariant,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(7),
+              ),
+            );
+            return Semantics(
+              selected: selected,
+              child: labels
+                  ? Tooltip(
+                      message: tooltip,
+                      child: TextButton.icon(
+                        key: key,
+                        style: style,
+                        onPressed: action,
+                        icon: Icon(icon, size: 17),
+                        label: Text(label),
+                      ),
+                    )
+                  : IconButton(
+                      key: key,
+                      tooltip: tooltip,
+                      isSelected: selected,
+                      style: style,
+                      onPressed: action,
+                      icon: Icon(icon, size: 19),
+                    ),
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                tool(
+                  'Pan',
+                  Icons.pan_tool_alt_outlined,
+                  !areaActive,
+                  () => setAreaActive(false),
+                  'Pan and inspect the map',
+                ),
+                const SizedBox(width: 4),
+                tool(
+                  'Select area',
+                  Icons.highlight_alt_outlined,
+                  areaActive,
+                  () => setAreaActive(!areaActive),
+                  areaActive
+                      ? 'Cancel area selection'
+                      : 'List the addresses in an area',
+                  key: const Key('area-select-tool-button'),
+                ),
+                const Spacer(),
+                _MapLegend(model: model),
+                if (labels)
+                  Tooltip(
+                    message: 'Fit $countyName',
+                    child: TextButton.icon(
+                      onPressed: onFit,
+                      icon: const Icon(Icons.center_focus_strong, size: 18),
+                      label: const Text('Fit county'),
+                    ),
+                  )
+                else
+                  IconButton(
+                    tooltip: 'Fit $countyName',
+                    onPressed: onFit,
+                    icon: const Icon(Icons.center_focus_strong, size: 18),
+                  ),
+                const SizedBox(height: 20, child: VerticalDivider()),
+                IconButton(
+                  tooltip: 'Zoom out',
+                  onPressed: () => zoom(-1),
+                  icon: const Icon(Icons.remove, size: 19),
+                ),
+                IconButton(
+                  tooltip: 'Zoom in',
+                  onPressed: () => zoom(1),
+                  icon: const Icon(Icons.add, size: 19),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

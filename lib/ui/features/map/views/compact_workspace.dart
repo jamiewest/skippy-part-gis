@@ -304,7 +304,6 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                     viewportCounty: widget.viewportCounty,
                     onCenterChanged: widget.onCenterChanged,
                     enableBaseMap: widget.enableBaseMap,
-                    onWebSearch: _web,
                     compact: true,
                     overlayPadding: padding,
                     draftArea: _draft,

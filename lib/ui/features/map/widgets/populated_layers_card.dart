@@ -9,9 +9,11 @@ class PopulatedLayersCard extends StatefulWidget {
     super.key,
     required this.model,
     required this.zoomHere,
+    this.zoomLabel = 'Zoom into this view',
   });
   final GisMapViewModel model;
   final VoidCallback zoomHere;
+  final String zoomLabel;
 
   @override
   State<PopulatedLayersCard> createState() => _PopulatedLayersCardState();
@@ -115,10 +117,13 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
             if (page == null && !model.scanningSources)
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: widget.zoomHere,
-                  icon: const Icon(Icons.zoom_in),
-                  label: const Text('Zoom into this view'),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                  child: FilledButton.tonalIcon(
+                    onPressed: widget.zoomHere,
+                    icon: const Icon(Icons.zoom_in),
+                    label: Text(widget.zoomLabel),
+                  ),
                 ),
               ),
             if (findings.isNotEmpty) ...[

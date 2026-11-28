@@ -288,6 +288,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.ensureVisible(find.byKey(const Key('open-layer-catalog')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('open-layer-catalog')));
     await tester.pumpAndSettle();
 
@@ -332,7 +334,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
 
-    expect(find.text('1 matching addresses'), findsOneWidget);
+    expect(find.text('1 matching address'), findsOneWidget);
     await tester.tap(find.text('3641 6TH ST'));
     await tester.pump();
 
@@ -343,6 +345,38 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     viewModel.dispose();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
+  testWidgets('the legend follows the enabled layers and closes on Escape', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final model = _viewModel();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AtlasTheme.light,
+        home: GisMapScreen(viewModel: model, enableBaseMap: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Downloads'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Map legend'));
+    await tester.pumpAndSettle();
+    expect(find.text('Map legend'), findsOneWidget);
+    expect(find.text('County boundary'), findsOneWidget);
+    expect(find.text('Address points'), findsNothing);
+    model.setAddressesVisible(true);
+    await tester.pump();
+    expect(find.text('Address points'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Map legend'), findsNothing);
+    expect(find.text('OFFLINE SNAPSHOT'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    model.dispose();
     await tester.pump(const Duration(milliseconds: 300));
   });
 
@@ -859,7 +893,7 @@ void main() {
 
     expect(find.text('San Bernardino County'), findsOneWidget);
     expect(find.text('Riverside County'), findsNothing);
-    expect(find.text('Search a San Bernardino County address'), findsOneWidget);
+    expect(find.text('Find an address'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     sanBernardino.dispose();
@@ -938,6 +972,8 @@ void main() {
     final kern = _viewModel(withImagery: false, countyName: 'Kern County');
     await pumpCounty(kern);
     expect(find.text('HISTORICAL IMAGERY'), findsNothing);
+    await tester.tap(find.text('Downloads'));
+    await tester.pumpAndSettle();
     expect(find.text('OFFLINE SNAPSHOT'), findsOne);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -979,9 +1015,7 @@ void main() {
     );
     expect(addressSwitch.onChanged, isNull);
 
-    // Nothing to snapshot, so the download that would reach a layer with no
-    // endpoint is not offered at all.
-    await tester.drag(find.text('MAP LAYERS'), const Offset(0, -260));
+    await tester.tap(find.text('Downloads'));
     await tester.pumpAndSettle();
     expect(find.text('OFFLINE SNAPSHOT'), findsNothing);
 
@@ -1098,37 +1132,41 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('floats the selected property over the map, not in the pane', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1400, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final viewModel = _viewModel();
+  testWidgets(
+    'inspects a property in the sidebar and restores layers at the same map position',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final viewModel = _viewModel();
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AtlasTheme.light,
-        home: GisMapScreen(viewModel: viewModel, enableBaseMap: false),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AtlasTheme.light,
+          home: GisMapScreen(viewModel: viewModel, enableBaseMap: false),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
 
-    viewModel.selectAddress(_FakeAddressRepository.address);
-    await tester.pumpAndSettle();
+      viewModel.selectAddress(_FakeAddressRepository.address);
+      await tester.pumpAndSettle();
 
-    final card = tester.getTopLeft(
-      find.byKey(const Key('copy-selection-button')),
-    );
-    expect(card.dx, greaterThan(380));
-    // The pane keeps the tools it had rather than being taken over by the
-    // property that is now shown on the map.
-    expect(find.text('Address points'), findsOneWidget);
-    expect(find.text('213191035'), findsOneWidget);
+      final inspector = find.byKey(const Key('sidebar-property-inspector'));
+      final map = find.byType(FlutterMap);
+      final controller = tester.widget<FlutterMap>(map).mapController!;
+      final center = controller.camera.center;
+      expect(tester.getRect(inspector).overlaps(tester.getRect(map)), isFalse);
+      expect(find.text('213191035'), findsOneWidget);
+      await tester.tap(find.text('Layers'));
+      await tester.pumpAndSettle();
+      expect(inspector, findsNothing);
+      expect(find.text('Address points'), findsOneWidget);
+      expect(controller.camera.center, center);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    viewModel.dispose();
-    await tester.pump(const Duration(milliseconds: 300));
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      viewModel.dispose();
+      await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
 
   testWidgets('draws an area and lists the addresses inside it', (
     tester,
@@ -1168,9 +1206,17 @@ void main() {
     expect(clipboard.text, startsWith('address,unit,city,state,zip,apn'));
     expect(clipboard.text, contains('3641 6TH ST,,RIVERSIDE,AZ,92501'));
 
+    await tester.tap(find.text('Explore'));
+    await tester.pumpAndSettle();
+    expect(viewModel.areaSelection, isNotNull);
+    await tester.tap(find.byKey(const Key('reopen-area-results')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('area-address-16055')), findsOneWidget);
     await tester.tap(find.byKey(const Key('clear-area-selection-button')));
     await tester.pumpAndSettle();
     expect(find.text('1 address in the drawn area'), findsNothing);
+    await tester.tap(find.text('Layers'));
+    await tester.pumpAndSettle();
     expect(find.text('Address points'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1298,8 +1344,8 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
 
-    // The tools are in the pane, not behind the compact layout's sheet.
-    expect(find.text('DATA SOURCE'), findsOneWidget);
+    // The tablet exposes workspace navigation beside the map.
+    expect(find.text('Downloads'), findsOneWidget);
     expect(find.byTooltip('Data and layer settings'), findsNothing);
     expect(find.text('Atlas'), findsOneWidget);
 

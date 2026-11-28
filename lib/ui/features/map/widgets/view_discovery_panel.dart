@@ -11,10 +11,12 @@ class ViewDiscoveryPanel extends StatefulWidget {
     required this.model,
     required this.showPlace,
     required this.zoomHere,
+    this.zoomLabel = 'Zoom into this view',
   });
   final GisMapViewModel model;
   final ValueChanged<LatLng> showPlace;
   final VoidCallback zoomHere;
+  final String zoomLabel;
 
   @override
   State<ViewDiscoveryPanel> createState() => _ViewDiscoveryPanelState();
@@ -47,20 +49,21 @@ class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (model.scanSources != null)
-          PopulatedLayersCard(model: model, zoomHere: widget.zoomHere),
+          PopulatedLayersCard(
+            model: model,
+            zoomHere: widget.zoomHere,
+            zoomLabel: widget.zoomLabel,
+          ),
         if (model.loadEducation != null)
           ExpansionTile(
             key: const PageStorageKey('household-education'),
             leading: const Icon(Icons.school_outlined),
             title: const Text('Household education'),
             subtitle: Text(model.countyName),
-            onExpansionChanged: (open) {
-              if (open && _education == null) _compare();
-            },
             children: [
-              if (_education != null)
-                FutureBuilder<HouseholdEducation>(
-                  future: _education,
+              Builder(
+                builder: (_) => FutureBuilder<HouseholdEducation>(
+                  future: _education ??= model.loadEducation!(),
                   builder: (context, state) {
                     if (state.hasError) {
                       return ListTile(
@@ -130,6 +133,7 @@ class _ViewDiscoveryPanelState extends State<ViewDiscoveryPanel> {
                     );
                   },
                 ),
+              ),
             ],
           ),
       ],
