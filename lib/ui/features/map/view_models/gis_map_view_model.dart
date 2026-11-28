@@ -284,14 +284,12 @@ final class GisMapViewModel extends ChangeNotifier {
     if (snapshotManager.isImporting) return;
     _sources = sources;
     _viewportGeneration++;
-    _searchGeneration++;
+    _resetSearch();
     _areaSelectionGeneration++;
     _addresses = const [];
     _parcels = const [];
-    _searchResults = const [];
     _areaSelection = null;
     _isLoadingMap = false;
-    _isSearching = false;
     clearSelection();
     parcelSourceStatus = sources.parcelSourceLabel == null
         ? ParcelSourceStatus.configured
@@ -426,9 +424,9 @@ final class GisMapViewModel extends ChangeNotifier {
 
   final StreamController<_ViewportRequest> _viewportChanges =
       StreamController<_ViewportRequest>();
-  final StreamController<String> _searchChanges = StreamController<String>();
+  final _searchChanges = StreamController<(String, int)>();
   late final StreamSubscription<_ViewportRequest> _viewportSubscription;
-  late final StreamSubscription<String> _searchSubscription;
+  late final StreamSubscription<(String, int)> _searchSubscription;
 
   DataMode _mode = DataMode.live;
   bool _addressesVisible = false;
@@ -440,6 +438,7 @@ final class GisMapViewModel extends ChangeNotifier {
   bool _isInitializing = true;
   bool _isLoadingMap = false;
   bool _isSearching = false;
+  bool _searchFailed = false;
   bool _isLoadingImagery = true;
   String? _errorMessage;
   String? _mapMessage;
@@ -502,6 +501,9 @@ final class GisMapViewModel extends ChangeNotifier {
 
   /// Whether an address search is active.
   bool get isSearching => _isSearching;
+
+  /// Whether the publisher could not answer the current address query.
+  bool get searchFailed => _searchFailed;
 
   /// Whether the historical imagery catalog is loading.
   bool get isLoadingImagery => _isLoadingImagery;
@@ -667,22 +669,29 @@ final class GisMapViewModel extends ChangeNotifier {
 
   /// Schedules address suggestions for [query].
   void search(String query) {
-    if (query.trim().length < 2) {
-      _searchResults = const [];
-      _isSearching = false;
-      notifyListeners();
-      return;
+    _resetSearch();
+    if (query.trim().length >= 2) {
+      _isSearching = true;
+      _searchChanges.add((query, _searchGeneration));
     }
-    _isSearching = true;
     notifyListeners();
-    _searchChanges.add(query);
   }
 
   /// Clears search results without changing the selected feature.
   void clearSearch() {
+    _resetSearch();
+    notifyListeners();
+  }
+
+  void _resetSearch() {
+    _searchGeneration++;
     _searchResults = const [];
     _isSearching = false;
-    notifyListeners();
+    if (_searchFailed &&
+        _errorMessage == 'Address search is unavailable right now.') {
+      _errorMessage = null;
+    }
+    _searchFailed = false;
   }
 
   /// Selects [address] and clears a parcel selection.
@@ -690,7 +699,7 @@ final class GisMapViewModel extends ChangeNotifier {
     _identifiedOverlay = null;
     _selectedAddress = address;
     _selectedParcel = null;
-    _searchResults = const [];
+    _resetSearch();
     _propertyOwnership = null;
     _resolvedSitus = null;
     _ownerLookupStatus = propertyOwners == null
@@ -822,6 +831,9 @@ final class GisMapViewModel extends ChangeNotifier {
   /// being switched on or on the area being fully in view.
   Future<void> selectArea(AreaShape shape) async {
     _areaSelectMode = false;
+    _resetSearch();
+    _identifiedOverlay = null;
+    if (_selectedAddress != null || _selectedParcel != null) clearSelection();
     final generation = ++_areaSelectionGeneration;
     final pending = AreaSelection(
       shape: shape,
@@ -955,6 +967,7 @@ final class GisMapViewModel extends ChangeNotifier {
       return;
     }
     _mode = mode;
+    _resetSearch();
     clearSelection();
     _errorMessage = null;
     _addresses = const [];
@@ -1189,8 +1202,9 @@ final class GisMapViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> _runSearch(String query) async {
-    final generation = ++_searchGeneration;
+  Future<void> _runSearch((String, int) request) async {
+    final (query, generation) = request;
+    if (generation != _searchGeneration) return;
     try {
       final repository = switch (_mode) {
         DataMode.live => liveAddresses,
@@ -1204,6 +1218,7 @@ final class GisMapViewModel extends ChangeNotifier {
     } on Object {
       if (generation == _searchGeneration) {
         _searchResults = const [];
+        _searchFailed = true;
         _errorMessage = 'Address search is unavailable right now.';
       }
     } finally {

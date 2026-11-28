@@ -348,6 +348,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
+  testWidgets('clearing a pending address search keeps the workspace clear', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final model = _viewModel();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AtlasTheme.light,
+        home: GisMapScreen(viewModel: model, enableBaseMap: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('address-search-field'));
+    await tester.enterText(field, '3641');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(model.searchResults, isEmpty);
+    expect(find.text('Address points'), findsOneWidget);
+    await tester.enterText(field, 'no street');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(find.text('No matching addresses'), findsOneWidget);
+    await tester.enterText(field, '3641');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-property-inspector')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    model.dispose();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
   testWidgets('the legend follows the enabled layers and closes on Escape', (
     tester,
   ) async {

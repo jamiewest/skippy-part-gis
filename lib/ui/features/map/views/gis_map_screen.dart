@@ -275,8 +275,13 @@ class _GisMapScreenState extends State<GisMapScreen> {
   Widget _workspace({bool phone = false}) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
-            _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+          _searchFocus.requestFocus();
+          _searchController.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: _searchController.text.length,
+          );
+        },
         const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
       },
       child: Focus(
@@ -761,6 +766,12 @@ class _ControlPaneState extends State<_ControlPane> {
       widget.viewModel.loadEducation != null;
   bool _catalogOpen = false;
   bool _editingSearch = false;
+  Object? _selectionAtSearch;
+  AreaShape? _areaAtSearch;
+  Object? get _inspectedFeature =>
+      widget.viewModel.identifiedOverlay ??
+      widget.viewModel.selectedAddress ??
+      widget.viewModel.selectedParcel;
   AreaShape? _hiddenArea;
 
   void _setCatalogOpen(bool open) => setState(() => _catalogOpen = open);
@@ -812,8 +823,16 @@ class _ControlPaneState extends State<_ControlPane> {
               controller: widget.searchController,
               focusNode: widget.searchFocus,
               viewModel: viewModel,
+              onSubmitted: (_) {
+                if (viewModel.searchResults case [final first, ...]) {
+                  setState(() => _editingSearch = false);
+                  widget.onAddressSelected(first);
+                }
+              },
               onEdited: () => setState(() {
                 _editingSearch = true;
+                _selectionAtSearch = _inspectedFeature;
+                _areaAtSearch = viewModel.areaSelection?.shape;
                 _catalogOpen = false;
               }),
             ),
@@ -842,7 +861,11 @@ class _ControlPaneState extends State<_ControlPane> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: _catalogOpen && !inspecting
+            child:
+                _catalogOpen &&
+                    !inspecting &&
+                    (viewModel.areaSelection == null ||
+                        viewModel.areaSelection?.shape == _hiddenArea)
                 ? Material(
                     type: MaterialType.transparency,
                     child: LayerCatalogSheet(
@@ -854,7 +877,10 @@ class _ControlPaneState extends State<_ControlPane> {
                 : _PaneBody(
                     section: _section,
                     countyCenter: widget.countyCenter,
-                    searchQuery: _editingSearch && widget.searchFocus.hasFocus
+                    searchQuery:
+                        _editingSearch &&
+                            _selectionAtSearch == _inspectedFeature &&
+                            _areaAtSearch == viewModel.areaSelection?.shape
                         ? widget.searchController.text.trim()
                         : '',
                     hiddenArea: _hiddenArea,
@@ -988,12 +1014,14 @@ class _SearchField extends StatelessWidget {
     required this.focusNode,
     required this.viewModel,
     this.onEdited,
+    this.onSubmitted,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final GisMapViewModel viewModel;
   final VoidCallback? onEdited;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -1010,6 +1038,7 @@ class _SearchField extends StatelessWidget {
         controller: controller,
         focusNode: focusNode,
         textInputAction: TextInputAction.search,
+        onSubmitted: onSubmitted,
         textCapitalization: TextCapitalization.characters,
         onChanged: (value) {
           onEdited?.call();
@@ -1084,9 +1113,20 @@ class _PaneBody extends StatelessWidget {
                 ? 'Enter at least two characters'
                 : viewModel.isSearching
                 ? 'Searching addresses…'
+                : viewModel.searchFailed
+                ? 'Address search unavailable'
                 : 'No matching addresses',
           ),
-          subtitle: viewModel.isSearching || searchQuery.length < 2
+          trailing: viewModel.searchFailed
+              ? TextButton(
+                  onPressed: () => viewModel.search(searchQuery),
+                  child: const Text('Retry'),
+                )
+              : null,
+          subtitle:
+              viewModel.isSearching ||
+                  viewModel.searchFailed ||
+                  searchQuery.length < 2
               ? null
               : Text(
                   'Try a street name or house number in ${viewModel.countyName}.',
