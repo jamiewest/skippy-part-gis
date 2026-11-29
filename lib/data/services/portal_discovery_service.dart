@@ -53,6 +53,8 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
   final http.Client _client;
   final Map<String, List<GisPortal>> _cache = {};
   final Map<String, Future<List<GisPortal>>> _inFlight = {};
+  final Map<String, List<GisPortal>> _stateCache = {};
+  final Map<String, Future<List<GisPortal>>> _stateInFlight = {};
   final Map<String, Set<String>> _countyOrganisations = {};
   final Map<String, List<GisPortal>> _placePortals = {};
   final Map<String, int> _placeBudget = {};
@@ -80,6 +82,9 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
 
   /// Roots offered per county. Beyond this the panel is a list nobody reads.
   static const _maximumPortals = 12;
+
+  /// Runtime state agency portals offered per state.
+  static const _maximumStatePortals = 6;
 
   /// Organisations whose whole catalogue is worth enumerating.
   static const _maximumOrganisations = 6;
@@ -166,16 +171,100 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
     UsCounty county,
     UsState state,
   ) async {
-    final organisations = await _organisations(county, state);
+    final organisationsFuture = _countyOrganisationsOnly(county, state);
+    final statePortalsFuture = _statePortalsFor(county, state);
+    final organisations = await organisationsFuture;
     final tallies = await _tally(
-      county,
-      organisations,
+      county.extent,
       _queries(county, state, organisations),
     );
     final accepted = _accept(tallies);
-    final portals = await _describe(accepted, county, state, organisations);
+    final results = await Future.wait([
+      _describe(accepted, county, state, organisations),
+      statePortalsFuture,
+    ]);
+    final countyPortals = results[0];
+    final statePortals = results[1];
     _countyOrganisations[county.id] = organisations.keys.toSet();
-    return _cache[county.id] = List.unmodifiable(portals);
+    final merged = <GisPortal>[...countyPortals];
+    final seenAliases = {for (final portal in countyPortals) portal.aliasKey};
+    for (final portal in statePortals) {
+      if (seenAliases.add(portal.aliasKey)) {
+        merged.add(portal);
+      }
+    }
+    return _cache[county.id] = List.unmodifiable(merged);
+  }
+
+  Future<List<GisPortal>> _statePortalsFor(UsCounty county, UsState state) {
+    if (_stateCache[state.fips] case final cached?) {
+      return Future.value(cached);
+    }
+    return _stateInFlight.putIfAbsent(
+      state.fips,
+      () => _discoverState(county, state).whenComplete(() {
+        _stateInFlight.remove(state.fips);
+      }),
+    );
+  }
+
+  Future<List<GisPortal>> _discoverState(UsCounty county, UsState state) async {
+    final stateOrgs = await _probeKeys(_stateKeys(state));
+    final queries = [
+      '($_itemTypes) AND ("State of ${state.name}" OR "${state.name} Geoportal" OR "${state.name} Geographic" OR "${state.name} GIS Clearinghouse")',
+      '($_itemTypes) AND ("${state.name} Department of" OR "${state.name} Natural Resources" OR "${state.name} Transportation")',
+      for (final id in stateOrgs.keys.take(4)) 'orgid:$id AND ($_itemTypes)',
+    ];
+    final tallies = await _tally(state.extent, queries);
+    final accepted = _accept(
+      tallies,
+      maxPortals: _maximumStatePortals * 2,
+      minimumShare: 0.70,
+    );
+    final names = await Future.wait([
+      for (final tally in accepted) _publisherOf(tally.root, stateOrgs),
+    ]);
+    final slug = _slug(state.name);
+    final abbr = state.abbreviation.toLowerCase();
+    bool isOfficialStateHost(String host) {
+      final h = host.toLowerCase();
+      final stateDomain =
+          h.endsWith('.$abbr.gov') ||
+          h.endsWith('.state.$abbr.us') ||
+          h.endsWith('.$slug.gov') ||
+          h == '$abbr.gov' ||
+          h == '$slug.gov';
+      if (!stateDomain) return false;
+      return !RegExp(
+        r'county|city|town|village|parish|borough',
+        caseSensitive: false,
+      ).hasMatch(h);
+    }
+
+    final portals = <GisPortal>[];
+    for (var i = 0; i < accepted.length && portals.length < _maximumStatePortals; i++) {
+      final tally = accepted[i];
+      final verifiedName = names[i];
+      final String? publisher;
+      if (verifiedName != null &&
+          _tierOf(verifiedName, county, state) == PortalTier.statewide) {
+        publisher = verifiedName;
+      } else {
+        final host = Uri.parse(tally.root).host;
+        publisher = isOfficialStateHost(host) ? host : null;
+      }
+      if (publisher == null) continue;
+      portals.add(
+        GisPortal(
+          root: tally.root,
+          publisher: publisher,
+          tier: PortalTier.statewide,
+          coverage: state.extent,
+          origin: PortalOrigin.discovered,
+        ),
+      );
+    }
+    return _stateCache[state.fips] = List.unmodifiable(portals);
   }
 
   /// Names build a shortlist; only schema and sample inspection adopts data.
@@ -308,7 +397,7 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
     // publishers under either box — and the county gate is the one whose
     // thresholds have been calibrated. Narrowing the box would be a second
     // change with nothing to show for it.
-    final tallies = await _tally(county, {}, [
+    final tallies = await _tally(county.extent, [
       for (final place in fresh) _placeQuery(place, state),
     ]);
     final found = await _describe(_accept(tallies), county, state, {});
@@ -458,11 +547,12 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
   /// up every county in a state at once when one exists: Utah's AGRC publishes
   /// parcels, addresses and zoning for all twenty-nine of its counties, and no
   /// county-name search finds it.
-  Future<Map<String, _Organisation>> _organisations(
+  Future<Map<String, _Organisation>> _countyOrganisationsOnly(
     UsCounty county,
     UsState state,
-  ) async {
-    final keys = {..._countyKeys(county, state), ..._stateKeys(state)};
+  ) => _probeKeys(_countyKeys(county, state));
+
+  Future<Map<String, _Organisation>> _probeKeys(Set<String> keys) async {
     final probes = await Future.wait([
       for (final key in keys) _organisationAt(key),
     ]);
@@ -501,7 +591,17 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
 
   static Set<String> _stateKeys(UsState state) {
     final slug = _slug(state.name);
-    return {slug, '${slug}gis', 'stateof$slug', '${state.abbreviation}gis'};
+    final abbr = state.abbreviation.toLowerCase();
+    return {
+      slug,
+      '${slug}gis',
+      'stateof$slug',
+      '${abbr}gis',
+      '${abbr}dot',
+      '${slug}dot',
+      '${abbr}dnr',
+      '${abbr}dep',
+    };
   }
 
   // --- Channel two and three: item search ----------------------------------
@@ -527,10 +627,10 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
     ];
   }
 
-  /// Counts, per catalogue root, how much of what it publishes lands here.
+  /// Counts, per catalogue root, how much of what it publishes lands inside
+  /// [targetExtent].
   Future<Map<String, _RootTally>> _tally(
-    UsCounty county,
-    Map<String, _Organisation> organisations,
+    GeoBounds targetExtent,
     List<String> queries,
   ) async {
     final pages = await Future.wait([for (final q in queries) _search(q)]);
@@ -555,7 +655,7 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
         if (extent == null) {
           continue;
         }
-        if (extent.intersects(county.extent)) {
+        if (extent.intersects(targetExtent)) {
           tally.local++;
           tally.coverage = tally.coverage?.union(extent) ?? extent;
           final credit = (item['accessInformation'] as String?)?.trim() ?? '';
@@ -601,10 +701,14 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
   /// Host aliases are collapsed here rather than shown twice — see
   /// [GisPortal.aliasKeyOf] for what counts as the same server. The `.gov`
   /// name wins, as it does in the offline inventory.
-  List<_RootTally> _accept(Map<String, _RootTally> tallies) {
+  List<_RootTally> _accept(
+    Map<String, _RootTally> tallies, {
+    int maxPortals = _maximumPortals,
+    double minimumShare = _minimumLocalShare,
+  }) {
     final passed = [
       for (final tally in tallies.values)
-        if (tally.qualifies) tally,
+        if (tally.qualifiesWith(minimumShare: minimumShare)) tally,
     ]..sort((first, second) => second.local.compareTo(first.local));
     final canonical = <String, _RootTally>{};
     for (final tally in passed) {
@@ -615,7 +719,7 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
         canonical[alias] = tally;
       }
     }
-    return canonical.values.take(_maximumPortals).toList();
+    return canonical.values.take(maxPortals).toList();
   }
 
   // --- Attribution ---------------------------------------------------------
@@ -727,7 +831,8 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
   /// partner tier where the registry already puts them.
   static final _stateAgency = RegExp(
     r'\b(department|division|commission|agency|bureau|survey|authority|'
-    r'office|board|center|centre|institute|geoportal)\b|\bstate of\b',
+    r'office|board|center|centre|institute|geoportal|clearinghouse|'
+    r'geographic information|agrc)\b|\bstate of\b',
     caseSensitive: false,
   );
 
@@ -900,7 +1005,10 @@ final class _RootTally {
   }
 
   /// Whether this root passes the geographic gate.
-  bool get qualifies =>
-      local >= PortalDiscoveryService._minimumLocalItems &&
-      local / (local + remote) >= PortalDiscoveryService._minimumLocalShare;
+  bool get qualifies => qualifiesWith();
+
+  bool qualifiesWith({
+    int minimumLocal = PortalDiscoveryService._minimumLocalItems,
+    double minimumShare = PortalDiscoveryService._minimumLocalShare,
+  }) => local >= minimumLocal && local / (local + remote) >= minimumShare;
 }

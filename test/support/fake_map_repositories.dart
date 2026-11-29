@@ -42,6 +42,8 @@ GisMapViewModel buildFakeMapViewModel({
   ParcelSourceResolver? resolveParcelSource,
   PortalDiscovery? portalDiscovery,
   PortalPlaceDiscovery? portalPlaceDiscovery,
+  SpotXrayRepository? spotXray,
+  PlaceSearchRepository? placeSearch,
   String countyName = 'Example County',
   bool snapshotAvailable = false,
   bool parcelsAvailable = true,
@@ -76,6 +78,8 @@ GisMapViewModel buildFakeMapViewModel({
     selectParcelSource: selectParcelSource,
     resetParcelSource: resetParcelSource,
     portalPlaceDiscovery: portalPlaceDiscovery,
+    spotXray: spotXray,
+    placeSearch: placeSearch,
   );
 }
 

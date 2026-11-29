@@ -1,9 +1,11 @@
 import 'package:riverside_atlas/ui/features/map/widgets/active_layers_card.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/overlay_feature_inspector.dart';
+import 'package:riverside_atlas/ui/features/map/widgets/spot_xray_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/view_discovery_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_builder_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_map_layer.dart';
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -19,7 +21,9 @@ import 'package:riverside_atlas/domain/models/area_selection.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/imagery_layer.dart';
+import 'package:riverside_atlas/domain/models/map_place_suggestion.dart';
 import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
+import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/ui/features/map/property_clipboard_text.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
@@ -307,6 +311,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     searchController: _searchController,
                     searchFocus: _searchFocus,
                     onAddressSelected: _selectAddress,
+                    onPlaceSelected: _selectPlace,
                     enableBaseMap: widget.enableBaseMap,
                     webSearch: _webSearch,
                     googleSearchViewBuilder: widget.googleSearchViewBuilder,
@@ -328,6 +333,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     searchController: _searchController,
                     searchFocus: _searchFocus,
                     onAddressSelected: _selectAddress,
+                    onPlaceSelected: _selectPlace,
                     enableBaseMap: widget.enableBaseMap,
                     webSearch: _webSearch,
                     googleSearchViewBuilder: widget.googleSearchViewBuilder,
@@ -351,6 +357,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                   searchController: _searchController,
                   searchFocus: _searchFocus,
                   onAddressSelected: _selectAddress,
+                  onPlaceSelected: _selectPlace,
                   enableBaseMap: widget.enableBaseMap,
                   webSearch: _webSearch,
                   googleSearchViewBuilder: widget.googleSearchViewBuilder,
@@ -375,6 +382,30 @@ class _GisMapScreenState extends State<GisMapScreen> {
     _searchFocus.unfocus();
   }
 
+  void _selectPlace(MapPlaceSuggestion place) {
+    widget.viewModel.clearSearch();
+    _searchController.clear();
+    _searchFocus.unfocus();
+    if (place.kind == MapPlaceKind.county &&
+        place.countyId != null &&
+        widget.countySelection != null &&
+        !widget.viewModel.snapshotStatus.isImporting &&
+        place.countyId != widget.countySelection!.activeId) {
+      final option = widget.countySelection!.options
+          .where((o) => o.id == place.countyId)
+          .firstOrNull;
+      if (option != null) {
+        widget.countySelection!.onSelected(option);
+        return;
+      }
+    }
+    if (place.bounds case final bounds?) {
+      _fitMapBounds(_mapController, bounds);
+    } else {
+      _mapController.move(place.center, place.zoom);
+    }
+  }
+
   void _openWebSearch(_WebSearchRequest request) {
     setState(() => _webSearch = request);
   }
@@ -397,6 +428,10 @@ class _GisMapScreenState extends State<GisMapScreen> {
       widget.viewModel.setAreaSelectMode(false);
       return;
     }
+    if (widget.viewModel.spotXrayMode) {
+      widget.viewModel.setSpotXrayMode(false);
+      return;
+    }
     if (_searchFocus.hasFocus) {
       _searchController.clear();
       widget.viewModel.clearSearch();
@@ -404,6 +439,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
       return;
     }
     widget.viewModel.clearIdentifiedOverlay();
+    widget.viewModel.clearSpotXray();
     widget.viewModel.clearSelection();
   }
 }
@@ -421,6 +457,7 @@ class _DesktopWorkspace extends StatelessWidget {
     required this.searchController,
     required this.searchFocus,
     required this.onAddressSelected,
+    required this.onPlaceSelected,
     required this.enableBaseMap,
     required this.webSearch,
     required this.googleSearchViewBuilder,
@@ -439,6 +476,7 @@ class _DesktopWorkspace extends StatelessWidget {
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final ValueChanged<Address> onAddressSelected;
+  final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final bool enableBaseMap;
   final _WebSearchRequest? webSearch;
   final GoogleSearchViewBuilder? googleSearchViewBuilder;
@@ -470,6 +508,7 @@ class _DesktopWorkspace extends StatelessWidget {
                     searchController: searchController,
                     searchFocus: searchFocus,
                     onAddressSelected: onAddressSelected,
+                    onPlaceSelected: onPlaceSelected,
                   ),
                 ),
                 VerticalDivider(
@@ -543,6 +582,7 @@ class _TabletWorkspace extends StatelessWidget {
     required this.searchController,
     required this.searchFocus,
     required this.onAddressSelected,
+    required this.onPlaceSelected,
     required this.enableBaseMap,
     required this.webSearch,
     required this.googleSearchViewBuilder,
@@ -561,6 +601,7 @@ class _TabletWorkspace extends StatelessWidget {
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final ValueChanged<Address> onAddressSelected;
+  final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final bool enableBaseMap;
   final _WebSearchRequest? webSearch;
   final GoogleSearchViewBuilder? googleSearchViewBuilder;
@@ -594,6 +635,7 @@ class _TabletWorkspace extends StatelessWidget {
                         searchController: searchController,
                         searchFocus: searchFocus,
                         onAddressSelected: onAddressSelected,
+                        onPlaceSelected: onPlaceSelected,
                         // A phone on its side is this wide and half as tall;
                         // the pane's header gives up its padding so the list
                         // underneath keeps its rows.
@@ -734,6 +776,7 @@ class _ControlPane extends StatefulWidget {
     required this.searchController,
     required this.searchFocus,
     required this.onAddressSelected,
+    required this.onPlaceSelected,
     required this.onWebSearch,
     this.dense = false,
   });
@@ -747,6 +790,7 @@ class _ControlPane extends StatefulWidget {
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final ValueChanged<Address> onAddressSelected;
+  final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
 
   /// Whether the pane is short enough that its header has to earn its height.
   ///
@@ -773,6 +817,7 @@ class _ControlPaneState extends State<_ControlPane> {
   AreaShape? _areaAtSearch;
   Object? get _inspectedFeature =>
       widget.viewModel.identifiedOverlay ??
+      widget.viewModel.spotXrayReport ??
       widget.viewModel.selectedAddress ??
       widget.viewModel.selectedParcel;
   AreaShape? _hiddenArea;
@@ -789,6 +834,7 @@ class _ControlPaneState extends State<_ControlPane> {
     model.clearSearch();
     model.clearSelection();
     model.clearIdentifiedOverlay();
+    model.clearSpotXray();
     setState(() {
       _section = section;
       _catalogOpen = false;
@@ -806,7 +852,8 @@ class _ControlPaneState extends State<_ControlPane> {
     final inspecting =
         viewModel.selectedAddress != null ||
         viewModel.selectedParcel != null ||
-        viewModel.identifiedOverlay != null;
+        viewModel.identifiedOverlay != null ||
+        viewModel.spotXrayReport != null;
     return Material(
       color: scheme.surface,
       child: Column(
@@ -834,6 +881,9 @@ class _ControlPaneState extends State<_ControlPane> {
                 if (viewModel.searchResults case [final first, ...]) {
                   setState(() => _editingSearch = false);
                   widget.onAddressSelected(first);
+                } else if (viewModel.placeResults case [final place, ...]) {
+                  setState(() => _editingSearch = false);
+                  widget.onPlaceSelected(place);
                 }
               },
               onEdited: () => setState(() {
@@ -901,6 +951,10 @@ class _ControlPaneState extends State<_ControlPane> {
                     onAddressSelected: (address) {
                       setState(() => _editingSearch = false);
                       widget.onAddressSelected(address);
+                    },
+                    onPlaceSelected: (place) {
+                      setState(() => _editingSearch = false);
+                      widget.onPlaceSelected(place);
                     },
                     onOpenCatalog: (scope) => _setCatalogOpen(true, scope),
                   ),
@@ -1092,6 +1146,7 @@ class _PaneBody extends StatelessWidget {
     required this.viewModel,
     required this.mapController,
     required this.onAddressSelected,
+    required this.onPlaceSelected,
     this.onOpenCatalog,
     required this.section,
     required this.countyCenter,
@@ -1110,12 +1165,14 @@ class _PaneBody extends StatelessWidget {
   final GisMapViewModel viewModel;
   final MapController mapController;
   final ValueChanged<Address> onAddressSelected;
+  final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final ValueChanged<CatalogScope?>? onOpenCatalog;
 
   @override
   Widget build(BuildContext context) {
     if (searchQuery.isNotEmpty) {
-      if (viewModel.isSearching || viewModel.searchResults.isEmpty) {
+      if (viewModel.isSearching ||
+          (viewModel.searchResults.isEmpty && viewModel.placeResults.isEmpty)) {
         return ListTile(
           leading: const Icon(Icons.search),
           title: Text(
@@ -1139,14 +1196,16 @@ class _PaneBody extends StatelessWidget {
                   searchQuery.length < 2
               ? null
               : Text(
-                  'Try a street name or house number in ${viewModel.countyName}.',
+                  'Try a street name, city, county or coordinates.',
                 ),
         );
       }
       return _SearchResults(
         results: viewModel.searchResults,
+        places: viewModel.placeResults,
         stateCode: viewModel.stateCode,
         onSelected: onAddressSelected,
+        onPlaceSelected: onPlaceSelected,
       );
     }
     if (viewModel.identifiedOverlay case final identified?) {
@@ -1156,6 +1215,13 @@ class _PaneBody extends StatelessWidget {
           identified: identified,
           onClose: viewModel.clearIdentifiedOverlay,
         ),
+      );
+    }
+    if (viewModel.spotXrayReport case final report?) {
+      return SpotXrayPanel(
+        viewModel: viewModel,
+        report: report,
+        onClose: viewModel.clearSpotXray,
       );
     }
     if (viewModel.selectedAddress != null || viewModel.selectedParcel != null) {
@@ -1188,54 +1254,102 @@ class _SearchResults extends StatelessWidget {
     required this.results,
     required this.onSelected,
     required this.stateCode,
+    this.places = const [],
+    this.onPlaceSelected,
   });
-  final String stateCode;
 
+  final String stateCode;
   final List<Address> results;
   final ValueChanged<Address> onSelected;
+  final List<MapPlaceSuggestion> places;
+  final ValueChanged<MapPlaceSuggestion>? onPlaceSelected;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final theme = Theme.of(context);
+    if (places.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+            child: Text(
+              '${results.length} matching ${results.length == 1 ? 'address' : 'addresses'}',
+              style: theme.textTheme.labelLarge,
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+              itemCount: results.length,
+              itemBuilder: (context, index) =>
+                  _addressTile(results[index]),
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
           child: Text(
-            '${results.length} matching ${results.length == 1 ? 'address' : 'addresses'}',
-            style: Theme.of(context).textTheme.labelLarge,
+            'PLACES & COUNTIES',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              letterSpacing: 0.7,
+            ),
           ),
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-            itemCount: results.length,
-            itemBuilder: (context, index) {
-              final address = results[index];
-              return Material(
-                type: MaterialType.transparency,
-                child: ListTile(
-                  key: Key('search-result-${address.sourceId}'),
-                  leading: const CircleAvatar(
-                    child: Icon(Icons.home_work_outlined),
-                  ),
-                  title: Text(address.fullAddress),
-                  subtitle: Text(
-                    '${address.city}, $stateCode ${address.zipCode}',
-                  ),
-                  trailing: const Icon(Icons.arrow_outward),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  onTap: () => onSelected(address),
-                ),
-              );
-            },
+        for (final place in places)
+          Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              key: Key('place-result-${place.id}'),
+              leading: CircleAvatar(child: Icon(_placeIcon(place.kind))),
+              title: Text(place.title),
+              subtitle: Text(place.subtitle),
+              trailing: const Icon(Icons.arrow_outward),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              onTap: onPlaceSelected == null ? null : () => onPlaceSelected!(place),
+            ),
           ),
-        ),
+        if (results.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            child: Text(
+              '${results.length} matching ${results.length == 1 ? 'address' : 'addresses'}',
+              style: theme.textTheme.labelLarge,
+            ),
+          ),
+          for (final address in results) _addressTile(address),
+        ],
       ],
     );
   }
+
+  Widget _addressTile(Address address) => Material(
+    type: MaterialType.transparency,
+    child: ListTile(
+      key: Key('search-result-${address.sourceId}'),
+      leading: const CircleAvatar(child: Icon(Icons.home_work_outlined)),
+      title: Text(address.fullAddress),
+      subtitle: Text('${address.city}, $stateCode ${address.zipCode}'),
+      trailing: const Icon(Icons.arrow_outward),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      onTap: () => onSelected(address),
+    ),
+  );
+
+  static IconData _placeIcon(MapPlaceKind kind) => switch (kind) {
+    MapPlaceKind.coordinates => Icons.my_location,
+    MapPlaceKind.municipality => Icons.location_city_outlined,
+    MapPlaceKind.county => Icons.account_balance_outlined,
+    MapPlaceKind.state => Icons.map_outlined,
+  };
 }
 
 class _ToolsContent extends StatelessWidget {
@@ -1962,6 +2076,13 @@ class _SourceNotice extends StatelessWidget {
 String _searchableAddress(String street, String location) =>
     location.isEmpty ? street : '$street, $location';
 
+LatLng _selectionPoint(Address? address, Parcel? parcel) =>
+    address?.position ??
+    LatLng(
+      (parcel!.bounds.north + parcel.bounds.south) / 2,
+      (parcel.bounds.east + parcel.bounds.west) / 2,
+    );
+
 class _SelectionCard extends StatelessWidget {
   const _SelectionCard({
     required this.viewModel,
@@ -2054,6 +2175,23 @@ class _SelectionCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 4),
                 ],
+                if (!compact && viewModel.spotXrayAvailable) ...[
+                  IconButton(
+                    key: const Key('xray-selection-button'),
+                    tooltip: 'Inspect layers here',
+                    onPressed: () => viewModel.inspectSpot(
+                      _selectionPoint(address, parcel),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 48,
+                      height: 48,
+                    ),
+                    padding: const EdgeInsets.all(6),
+                    icon: const Icon(Icons.radar, size: 18),
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 if (!compact && addressQuery != null) ...[
                   _GoogleSearchButton(
                     key: const Key('google-address-search-button'),
@@ -2104,6 +2242,15 @@ class _SelectionCard extends StatelessWidget {
                       onPressed: onAssistant,
                       icon: const Icon(Icons.auto_awesome_outlined),
                       label: const Text('Ask AI'),
+                    ),
+                  if (viewModel.spotXrayAvailable)
+                    TextButton.icon(
+                      key: const Key('xray-selection-button'),
+                      onPressed: () => viewModel.inspectSpot(
+                        _selectionPoint(address, parcel),
+                      ),
+                      icon: const Icon(Icons.radar),
+                      label: const Text('Inspect layers'),
                     ),
                   if (clipboardText != null) ...[
                     _CopyButton(
@@ -2861,6 +3008,34 @@ class _MapSurface extends StatelessWidget {
                 editable: !viewModel.areaSelectMode && draftArea == null,
                 onChanged: viewModel.selectArea,
               ),
+            if (viewModel.spotXrayReport case final xray?)
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    key: const Key('spot-xray-marker'),
+                    point: xray.point,
+                    width: 36,
+                    height: 36,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.9,
+                        ),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: theme.colorScheme.primary,
+                          width: 2.5,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.radar,
+                        size: 18,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             if (viewModel.routing case final routing?)
               RouteMapLayer(
                 model: routing,
@@ -2979,6 +3154,14 @@ class _MapSurface extends StatelessWidget {
                     label: message,
                   ),
                 ],
+                if (viewModel.spotXrayMode) ...[
+                  const SizedBox(height: 8),
+                  const _StatusPill(
+                    key: Key('spot-xray-mode-pill'),
+                    icon: Icon(Icons.radar, size: 18),
+                    label: 'Click any spot on the map to inspect its layers',
+                  ),
+                ],
                 if (onOpenAreaResults case final openResults?)
                   if (viewModel.areaSelection case final area?) ...[
                     const SizedBox(height: 8),
@@ -3052,6 +3235,10 @@ class _MapSurface extends StatelessWidget {
   /// on, and a parcel is still one tap away anywhere they have not drawn.
   void _handleTap(LatLng point) {
     if (viewModel.routing?.acceptMapPoint(point) ?? false) return;
+    if (viewModel.spotXrayMode) {
+      unawaited(viewModel.inspectSpot(point));
+      return;
+    }
     // Roughly ten logical pixels of slack, converted to degrees at the
     // current zoom, so a point feature stays tappable at every scale.
     final tolerance = 10 * 360 / (256 * math.pow(2, mapController.camera.zoom));
@@ -3538,8 +3725,11 @@ class _WorkspaceMapToolbar extends StatelessWidget {
                 tool(
                   'Pan',
                   Icons.pan_tool_alt_outlined,
-                  !areaActive,
-                  () => setAreaActive(false),
+                  !areaActive && !model.spotXrayMode,
+                  () {
+                    setAreaActive(false);
+                    model.setSpotXrayMode(false);
+                  },
                   'Pan and inspect the map',
                 ),
                 const SizedBox(width: 4),
@@ -3553,6 +3743,19 @@ class _WorkspaceMapToolbar extends StatelessWidget {
                       : 'List the addresses in an area',
                   key: const Key('area-select-tool-button'),
                 ),
+                if (model.spotXray != null) ...[
+                  const SizedBox(width: 4),
+                  tool(
+                    'Inspect spot',
+                    Icons.radar,
+                    model.spotXrayMode,
+                    () => model.setSpotXrayMode(!model.spotXrayMode),
+                    model.spotXrayMode
+                        ? 'Cancel spot inspection'
+                        : 'Inspect all public GIS layers at a spot',
+                    key: const Key('spot-xray-tool-button'),
+                  ),
+                ],
                 const Spacer(),
                 _MapLegend(model: model),
                 if (labels)

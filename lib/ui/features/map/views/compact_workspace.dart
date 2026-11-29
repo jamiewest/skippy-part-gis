@@ -13,6 +13,7 @@ class _CompactWorkspace extends StatefulWidget {
     required this.searchController,
     required this.searchFocus,
     required this.onAddressSelected,
+    required this.onPlaceSelected,
     required this.enableBaseMap,
     required this.webSearch,
     required this.googleSearchViewBuilder,
@@ -30,6 +31,7 @@ class _CompactWorkspace extends StatefulWidget {
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final ValueChanged<Address> onAddressSelected;
+  final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final bool enableBaseMap;
   final _WebSearchRequest? webSearch;
   final GoogleSearchViewBuilder? googleSearchViewBuilder;
@@ -50,6 +52,7 @@ enum _PhoneSurface {
   more,
   downloads,
   overlay,
+  spotXray,
   layerDetail,
 }
 
@@ -58,6 +61,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   double _fraction = .5;
   Object? _selection;
   Object? _identified;
+  Object? _spotXray;
   bool _routeWasOpen = false;
   bool _syncPending = false;
   AreaShape? _draft;
@@ -110,6 +114,15 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
             _surface = null;
           }
         }
+        if (model.spotXrayReport != _spotXray) {
+          _spotXray = model.spotXrayReport;
+          if (_spotXray != null) {
+            _surface = _PhoneSurface.spotXray;
+            _fraction = .5;
+          } else if (_surface == _PhoneSurface.spotXray) {
+            _surface = null;
+          }
+        }
         final routeOpen = model.routing?.panelOpen ?? false;
         if (routeOpen && !_routeWasOpen) {
           _surface = _PhoneSurface.route;
@@ -126,6 +139,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     FocusManager.instance.primaryFocus?.unfocus();
     if (surface != _PhoneSurface.route) model.routing?.showPanel(false);
     model.setAreaSelectMode(false);
+    model.setSpotXrayMode(false);
     setState(() {
       _draft = null;
       _surface = surface;
@@ -191,24 +205,38 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                       controller: widget.searchController,
                       focusNode: widget.searchFocus,
                       viewModel: model,
+                      onSubmitted: (_) {
+                        if (model.searchResults case [final first, ...]) {
+                          widget.onAddressSelected(first);
+                          Navigator.of(context).pop();
+                        } else if (model.placeResults case [final place, ...]) {
+                          Navigator.of(context).pop();
+                          widget.onPlaceSelected(place);
+                        }
+                      },
                     ),
                   ),
                   Expanded(
-                    child: model.searchResults.isEmpty
+                    child: model.searchResults.isEmpty && model.placeResults.isEmpty
                         ? Center(
                             child: Text(
                               model.isSearching
                                   ? 'Searching…'
-                                  : 'Search for an address in ${model.countyName}.',
+                                  : 'Search for an address, city, county or coordinates.',
                               textAlign: TextAlign.center,
                             ),
                           )
                         : _SearchResults(
                             results: model.searchResults,
+                            places: model.placeResults,
                             stateCode: model.stateCode,
                             onSelected: (address) {
                               widget.onAddressSelected(address);
                               Navigator.of(context).pop();
+                            },
+                            onPlaceSelected: (place) {
+                              Navigator.of(context).pop();
+                              widget.onPlaceSelected(place);
                             },
                           ),
                   ),
@@ -252,6 +280,12 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     model.setAreaSelectMode(true);
   }
 
+  void _startSpotXray() {
+    _close();
+    setState(() => _draft = null);
+    model.setSpotXrayMode(true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
@@ -262,12 +296,14 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     final barHeight = _barHeight;
     final headerHeight = _headerHeight;
     return PopScope(
-      canPop: _surface == null && !drawing,
+      canPop: _surface == null && !drawing && !model.spotXrayMode,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (drawing) {
           setState(() => _draft = null);
           model.setAreaSelectMode(false);
+        } else if (model.spotXrayMode) {
+          model.setSpotXrayMode(false);
         } else {
           _close();
         }
@@ -533,6 +569,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     _PhoneSurface.more => 'Map tools',
     _PhoneSurface.downloads => 'Offline downloads',
     _PhoneSurface.overlay => 'Map feature',
+    _PhoneSurface.spotXray => 'What covers this spot',
     null => '',
   };
 
@@ -586,6 +623,13 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           title: const Text('Draw an area'),
           onTap: _startDrawing,
         ),
+        if (model.spotXrayAvailable)
+          ListTile(
+            key: const Key('start-spot-xray'),
+            leading: const Icon(Icons.radar),
+            title: const Text('Inspect a spot'),
+            onTap: _startSpotXray,
+          ),
         ListTile(
           leading: const Icon(Icons.download_outlined),
           title: const Text('Offline downloads'),
@@ -624,6 +668,18 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
               identified: model.identifiedOverlay!,
               onClose: () {
                 model.clearIdentifiedOverlay();
+                _close();
+              },
+            ),
+    _PhoneSurface.spotXray =>
+      model.spotXrayReport == null
+          ? const SizedBox.shrink()
+          : SpotXrayPanel(
+              viewModel: model,
+              report: model.spotXrayReport!,
+              compact: true,
+              onClose: () {
+                model.clearSpotXray();
                 _close();
               },
             ),

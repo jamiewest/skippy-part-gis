@@ -11,6 +11,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/data/services/arcgis_service.dart';
 import 'package:riverside_atlas/data/services/arcgis_symbology.dart';
 import 'package:riverside_atlas/data/services/overlay_feature_service.dart';
+import 'package:riverside_atlas/data/services/place_search_service.dart';
 import 'package:riverside_atlas/data/services/snapshot_manager.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
 import 'package:riverside_atlas/domain/models/alpr_camera.dart';
@@ -20,12 +21,14 @@ import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/domain/models/imagery_layer.dart';
+import 'package:riverside_atlas/domain/models/map_place_suggestion.dart';
 import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
 import 'package:riverside_atlas/domain/models/snapshot_status.dart';
+import 'package:riverside_atlas/domain/models/spot_xray.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:stream_transform/stream_transform.dart';
@@ -125,6 +128,8 @@ final class GisMapViewModel extends ChangeNotifier {
     this.layerCatalog,
     this.portalDiscovery,
     this.portalPlaceDiscovery,
+    this.spotXray,
+    this.placeSearch,
     bool parcelsAvailable = true,
     this.stateCode = 'CA',
     this.resolveParcelSource,
@@ -341,6 +346,7 @@ final class GisMapViewModel extends ChangeNotifier {
     _viewportGeneration++;
     _resetSearch();
     _areaSelectionGeneration++;
+    _clearSpotXrayState();
     _addresses = const [];
     _parcels = const [];
     _areaSelection = null;
@@ -457,6 +463,12 @@ final class GisMapViewModel extends ChangeNotifier {
   /// highly in a county-wide search.
   final PortalPlaceDiscovery? portalPlaceDiscovery;
 
+  /// Multi-agency spot inspection across active layers and portals.
+  final SpotXrayRepository? spotXray;
+
+  /// Keyless nationwide place search supplement (such as TIGERweb).
+  final PlaceSearchRepository? placeSearch;
+
   final List<GisPortal> _portals;
 
   /// Catalogues found live, keyed by [GisPortal.aliasKey].
@@ -492,6 +504,7 @@ final class GisMapViewModel extends ChangeNotifier {
   bool _boundaryVisible = true;
   bool _alprCamerasVisible = false;
   bool _areaSelectMode = false;
+  bool _spotXrayMode = false;
   AreaTool _areaTool = AreaTool.rectangle;
   bool _isInitializing = true;
   bool _isLoadingMap = false;
@@ -504,6 +517,8 @@ final class GisMapViewModel extends ChangeNotifier {
   List<Address> _addresses = const [];
   List<Parcel> _parcels = const [];
   List<Address> _searchResults = const [];
+  List<MapPlaceSuggestion> _placeResults = const [];
+  SpotXrayReport? _spotXrayReport;
   List<AlprCamera> _alprCameraList = const [];
   String? _alprMessage;
   List<ImageryLayer> _imageryLayers = const [];
@@ -522,6 +537,7 @@ final class GisMapViewModel extends ChangeNotifier {
   int _searchGeneration = 0;
   int _ownerLookupGeneration = 0;
   int _areaSelectionGeneration = 0;
+  int _spotXrayGeneration = 0;
   bool _disposed = false;
 
   /// The active live or offline mode.
@@ -583,6 +599,18 @@ final class GisMapViewModel extends ChangeNotifier {
 
   /// Current address search suggestions.
   List<Address> get searchResults => _searchResults;
+
+  /// Current nationwide place, county, state, or coordinate suggestions.
+  List<MapPlaceSuggestion> get placeResults => _placeResults;
+
+  /// Whether multi-agency spot inspection is configured and online.
+  bool get spotXrayAvailable => spotXray != null && overlaysAvailable;
+
+  /// Whether clicking the map inspects all covering GIS layers at that point.
+  bool get spotXrayMode => _spotXrayMode;
+
+  /// Active or most recent "What covers this spot?" X-ray report.
+  SpotXrayReport? get spotXrayReport => _spotXrayReport;
 
   /// License-plate readers in the current viewport.
   List<AlprCamera> get alprCameraList => _alprCameraList;
@@ -744,6 +772,7 @@ final class GisMapViewModel extends ChangeNotifier {
   void _resetSearch() {
     _searchGeneration++;
     _searchResults = const [];
+    _placeResults = const [];
     _isSearching = false;
     if (_searchFailed &&
         _errorMessage == 'Address search is unavailable right now.') {
@@ -755,6 +784,7 @@ final class GisMapViewModel extends ChangeNotifier {
   /// Selects [address] and clears a parcel selection.
   void selectAddress(Address address) {
     _identifiedOverlay = null;
+    _clearSpotXrayState();
     _selectedAddress = address;
     _selectedParcel = null;
     _resetSearch();
@@ -801,6 +831,7 @@ final class GisMapViewModel extends ChangeNotifier {
     final parcel = await repository.hitTest(point);
     if (parcel != null && generation == _ownerLookupGeneration) {
       _identifiedOverlay = null;
+      _clearSpotXrayState();
       _selectedParcel = parcel;
       _selectedAddress = null;
       _propertyOwnership = null;
@@ -879,7 +910,123 @@ final class GisMapViewModel extends ChangeNotifier {
       return;
     }
     _areaSelectMode = value;
+    if (value) {
+      _spotXrayMode = false;
+    }
     notifyListeners();
+  }
+
+  /// Arms or disarms multi-agency spot inspection on map tap.
+  void setSpotXrayMode(bool value) {
+    if (value && !spotXrayAvailable) {
+      return;
+    }
+    if (_spotXrayMode == value) {
+      return;
+    }
+    _spotXrayMode = value;
+    if (value) {
+      _areaSelectMode = false;
+    }
+    notifyListeners();
+  }
+
+  /// Runs or continues a multi-agency "What covers this spot?" check at [point].
+  Future<SpotXrayReport> inspectSpot(
+    LatLng point, {
+    bool continuePrevious = false,
+  }) async {
+    _spotXrayMode = false;
+    _identifiedOverlay = null;
+    _selectedAddress = null;
+    _selectedParcel = null;
+    _propertyOwnership = null;
+    _resolvedSitus = null;
+    _ownerLookupStatus = OwnerLookupStatus.idle;
+    _ownerLookupGeneration++;
+
+    if (!spotXrayAvailable) {
+      final unavailable = SpotXrayReport(
+        point: point,
+        status: SpotXrayStatus.unavailable,
+        countyName: countyName,
+        message: 'Spot inspection requires live mode.',
+      );
+      _spotXrayReport = unavailable;
+      notifyListeners();
+      return unavailable;
+    }
+
+    final generation = ++_spotXrayGeneration;
+    _spotXrayReport = continuePrevious && _spotXrayReport != null
+        ? _spotXrayReport!.copyWith(status: SpotXrayStatus.loading, message: null)
+        : SpotXrayReport(
+            point: point,
+            status: SpotXrayStatus.loading,
+            countyName: countyName,
+          );
+    notifyListeners();
+
+    try {
+      if (_discoveryStatus == PortalDiscoveryStatus.idle) {
+        await discoverPortals();
+      }
+      if (_disposed ||
+          generation != _spotXrayGeneration ||
+          !spotXrayAvailable) {
+        return _spotXrayReport ??
+            SpotXrayReport(point: point, status: SpotXrayStatus.unavailable);
+      }
+      final seeds = <CatalogService>[
+        for (final overlay in _activeOverlays) overlay.service,
+        for (final list in _catalogue.values) ...list,
+        for (final row
+            in (_discoveryPage?['findings'] as List? ?? const []).whereType<Map>())
+          ?CatalogService.fromDiscovery(row),
+      ];
+      final report = await spotXray!.inspectSpot(
+        point: point,
+        portals: portals,
+        seedServices: seeds,
+        countyName: countyName,
+        continuePrevious: continuePrevious,
+      );
+      if (_disposed || generation != _spotXrayGeneration) {
+        return report;
+      }
+      _spotXrayReport = report;
+      notifyListeners();
+      return report;
+    } on Object {
+      final unavailable = SpotXrayReport(
+        point: point,
+        status: SpotXrayStatus.unavailable,
+        countyName: countyName,
+        message: 'Public sources could not be queried for this spot.',
+      );
+      if (!_disposed && generation == _spotXrayGeneration) {
+        _spotXrayReport = unavailable;
+        notifyListeners();
+      }
+      return unavailable;
+    }
+  }
+
+  /// Dismisses any active spot X-ray report and disarms spot mode.
+  void clearSpotXray() {
+    _spotXrayGeneration++;
+    if (_spotXrayReport == null && !_spotXrayMode) {
+      return;
+    }
+    _spotXrayReport = null;
+    _spotXrayMode = false;
+    notifyListeners();
+  }
+
+  void _clearSpotXrayState() {
+    _spotXrayGeneration++;
+    _spotXrayMode = false;
+    _spotXrayReport = null;
   }
 
   /// Reads every published address point inside [shape].
@@ -889,6 +1036,7 @@ final class GisMapViewModel extends ChangeNotifier {
   /// being switched on or on the area being fully in view.
   Future<void> selectArea(AreaShape shape) async {
     _areaSelectMode = false;
+    _clearSpotXrayState();
     _resetSearch();
     _identifiedOverlay = null;
     if (_selectedAddress != null || _selectedParcel != null) clearSelection();
@@ -988,6 +1136,7 @@ final class GisMapViewModel extends ChangeNotifier {
               overlay.swatchColor,
           feature: feature,
         );
+        _clearSpotXrayState();
         // Release the previous property and invalidate any pending owner lookup.
         clearSelection();
         return true;
@@ -1029,6 +1178,7 @@ final class GisMapViewModel extends ChangeNotifier {
     _mode = mode;
     _resetSearch();
     clearSelection();
+    _clearSpotXrayState();
     _errorMessage = null;
     _addresses = const [];
     _parcels = const [];
@@ -1265,22 +1415,51 @@ final class GisMapViewModel extends ChangeNotifier {
   Future<void> _runSearch((String, int) request) async {
     final (query, generation) = request;
     if (generation != _searchGeneration) return;
+    final trimmed = query.trim();
+    final localPlaces = searchLocalPlaces(trimmed, activeStateCode: stateCode);
+    if (localPlaces.isNotEmpty) {
+      _placeResults = localPlaces;
+    }
+
+    var addressFailed = false;
+    final repository = switch (_mode) {
+      DataMode.live => liveAddresses,
+      DataMode.offline => localAddresses,
+    };
+    final addressFuture = repository.search(query).catchError((Object _) {
+      addressFailed = true;
+      return const <Address>[];
+    });
+    final livePlacesFuture = (_mode == DataMode.live && placeSearch != null)
+        ? placeSearch!
+              .searchPlaces(trimmed, preferredStateCode: stateCode)
+              .catchError((Object _) => const <MapPlaceSuggestion>[])
+        : Future.value(const <MapPlaceSuggestion>[]);
+
     try {
-      final repository = switch (_mode) {
-        DataMode.live => liveAddresses,
-        DataMode.offline => localAddresses,
-      };
-      final results = await repository.search(query);
-      if (generation == _searchGeneration) {
-        _searchResults = results;
-        _errorMessage = null;
+      final results = await Future.wait<Object>([
+        addressFuture,
+        livePlacesFuture,
+      ]);
+      if (generation != _searchGeneration) return;
+      final addresses = results[0] as List<Address>;
+      final livePlaces = results[1] as List<MapPlaceSuggestion>;
+
+      final mergedPlaces = <MapPlaceSuggestion>[];
+      final seen = <String>{};
+      for (final place in [...localPlaces, ...livePlaces]) {
+        final key = '${place.kind.name}|${place.title.toLowerCase()}';
+        if (seen.add(key)) {
+          mergedPlaces.add(place);
+          if (mergedPlaces.length >= 6) break;
+        }
       }
-    } on Object {
-      if (generation == _searchGeneration) {
-        _searchResults = const [];
-        _searchFailed = true;
-        _errorMessage = 'Address search is unavailable right now.';
-      }
+      _placeResults = List.unmodifiable(mergedPlaces);
+      _searchResults = addresses;
+      _searchFailed = addressFailed;
+      _errorMessage = addressFailed && _placeResults.isEmpty
+          ? 'Address search is unavailable right now.'
+          : null;
     } finally {
       if (generation == _searchGeneration) {
         _isSearching = false;
@@ -2070,6 +2249,7 @@ final class GisMapViewModel extends ChangeNotifier {
     _searchGeneration++;
     _ownerLookupGeneration++;
     _areaSelectionGeneration++;
+    _spotXrayGeneration++;
     _viewportSubscription.cancel();
     _searchSubscription.cancel();
     _viewportChanges.close();

@@ -408,6 +408,115 @@ void main() {
       expect(portal.tier, PortalTier.partner);
     },
   );
+
+  group('state agency discovery', () {
+    final travis = UsGeography.byGeoid('48453')!;
+
+    test(
+      'discovers statewide agencies covering the state outside county bounds and caches per state',
+      () async {
+        const txGioRoot =
+            'https://services1.arcgis.com/txgioportal0001/arcgis/rest/services';
+        const txDotHost = 'https://gis.tx.gov/arcgis/rest/services';
+        final stateQueryCalls = <String>[];
+        final service = PortalDiscoveryService(
+          _arcGisOnline(
+            organisations: const {
+              'txgioportal0001': 'Texas Geographic Information Office',
+            },
+            onRequest: (uri) {
+              final q = uri.queryParameters['q'] ?? '';
+              if (q.contains('State of Texas')) stateQueryCalls.add(q);
+            },
+            results: {
+              'State of Texas': [
+                // Spread across Texas (Houston, El Paso, Panhandle) — outside Travis County.
+                _item(
+                  '$txGioRoot/Highways/FeatureServer/0',
+                  extent: const [-106.4, 29.7, -95.3, 35.2],
+                ),
+                _item(
+                  '$txGioRoot/Watersheds/MapServer',
+                  extent: const [-105.0, 26.0, -94.0, 34.0],
+                ),
+                _item(
+                  '$txGioRoot/Parcels/FeatureServer/0',
+                  extent: const [-106.0, 28.0, -94.5, 36.0],
+                ),
+                for (var i = 0; i < 3; i++)
+                  _item(
+                    '$txDotHost/Routes_$i/MapServer',
+                    extent: const [-106.0, 26.0, -94.0, 36.0],
+                  ),
+              ],
+            },
+          ),
+        );
+
+        final first = await service.discover(county: _dallas, state: _texas);
+        expect(
+          first.where((p) => p.tier == PortalTier.statewide).map((p) => p.publisher),
+          containsAll(['Texas Geographic Information Office', 'gis.tx.gov']),
+        );
+        expect(stateQueryCalls, hasLength(1));
+
+        // Second county in the same state reuses cached state agencies.
+        final second = await service.discover(county: travis, state: _texas);
+        expect(
+          second.where((p) => p.tier == PortalTier.statewide),
+          hasLength(2),
+        );
+        expect(stateQueryCalls, hasLength(1));
+      },
+    );
+
+    test(
+      'never promotes cities, county hosts, or private hosted orgs to statewide',
+      () async {
+        const cityHosted =
+            'https://services2.arcgis.com/austincity12345/arcgis/rest/services';
+        const privateHosted =
+            'https://services3.arcgis.com/privorg1234567/arcgis/rest/services';
+        const countyHost = 'https://gis.traviscounty.tx.gov/arcgis/rest/services';
+        final service = PortalDiscoveryService(
+          _arcGisOnline(
+            organisations: const {
+              'austincity12345': 'City of Austin',
+            },
+            results: {
+              'State of Texas': [
+                for (var i = 0; i < 4; i++) ...[
+                  {
+                    ..._item(
+                      '$cityHosted/City_$i/MapServer',
+                      extent: const [-98.0, 30.1, -97.5, 30.5],
+                    ),
+                  },
+                  {
+                    ..._item(
+                      '$privateHosted/Priv_$i/MapServer',
+                      extent: const [-100.0, 29.0, -96.0, 33.0],
+                    ),
+                    'accessInformation': 'Private Consultant GIS',
+                  },
+                  _item(
+                    '$countyHost/County_$i/MapServer',
+                    extent: const [-98.2, 30.0, -97.3, 30.6],
+                  ),
+                ],
+              ],
+            },
+          ),
+        );
+
+        final found = await service.discover(county: travis, state: _texas);
+        expect(
+          found.where((p) => p.tier == PortalTier.statewide),
+          isEmpty,
+        );
+      },
+    );
+  });
 }
 
 /// One municipality as TIGERweb returns it.

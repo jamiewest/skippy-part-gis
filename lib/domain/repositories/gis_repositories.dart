@@ -5,10 +5,12 @@ import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/domain/models/imagery_layer.dart';
+import 'package:riverside_atlas/domain/models/map_place_suggestion.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
+import 'package:riverside_atlas/domain/models/spot_xray.dart';
 import 'package:riverside_atlas/domain/models/us_place.dart';
 
 /// Read access to address points.
@@ -151,4 +153,26 @@ abstract interface class OverlayFeatureRepository {
 abstract interface class ImageryCatalogRepository {
   /// Lists imagery intersecting [coverage], newest capture first.
   Future<List<ImageryLayer>> list({GeoBounds? coverage});
+}
+
+/// Multi-agency point-in-polygon / point-identify X-ray lookup across portals.
+abstract interface class SpotXrayRepository {
+  /// Checks active seeds and available catalogues for layers intersecting [point].
+  Future<SpotXrayReport> inspectSpot({
+    required LatLng point,
+    required List<GisPortal> portals,
+    List<CatalogService> seedServices = const [],
+    String? countyName,
+    bool continuePrevious = false,
+  });
+}
+
+/// Nationwide place, municipality, county, and coordinate search.
+abstract interface class PlaceSearchRepository {
+  /// Searches places matching [query], prioritizing [preferredStateCode].
+  Future<List<MapPlaceSuggestion>> searchPlaces(
+    String query, {
+    String? preferredStateCode,
+    int limit = 6,
+  });
 }

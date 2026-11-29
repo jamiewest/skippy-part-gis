@@ -23,8 +23,10 @@ import 'package:riverside_atlas/data/services/gis_catalog_service.dart';
 import 'package:riverside_atlas/data/services/local_gis_store.dart';
 import 'package:riverside_atlas/data/services/overlay_feature_service.dart';
 import 'package:riverside_atlas/data/services/overpass_alpr_service.dart';
+import 'package:riverside_atlas/data/services/place_search_service.dart';
 import 'package:riverside_atlas/data/services/portal_discovery_service.dart';
 import 'package:riverside_atlas/data/services/snapshot_manager.dart';
+import 'package:riverside_atlas/data/services/spot_xray_service.dart';
 import 'package:riverside_atlas/data/services/us_geography.g.dart';
 import 'package:riverside_atlas/domain/models/us_place.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
@@ -94,6 +96,11 @@ final class AppDependencies {
     client,
   );
   late final ParcelSourceStore parcelSources = ParcelSourceStore(database);
+
+  /// Keyless Census TIGERweb place search shared across county workspaces.
+  late final PlaceSearchRepository placeSearch = TigerwebPlaceSearchService(
+    client,
+  );
 
   /// Include the mapping, not just the URL: a republished schema can reuse IDs.
   String _dataKey(CountySource county) {
@@ -281,6 +288,8 @@ final class AppDependencies {
       cities: county.cities,
       portalDiscovery: _discoveryFor(county),
       portalPlaceDiscovery: _placeDiscoveryFor(county),
+      spotXray: SpotXrayService(client, catalog: catalog),
+      placeSearch: placeSearch,
       situsAddresses: initial.situsAddresses,
       alprCameras: OverpassAlprService(client),
       parcelsAvailable: initial.parcelsAvailable,

@@ -49,6 +49,7 @@ List<AITool> buildMapTools({
   ...buildRouteTools(workspace),
   _drawArea(workspace, discovery),
   if (discovery != null) _discoverAreaData(workspace, discovery),
+  _inspectSpotLayers(workspace),
   _listAddresses(workspace),
   _areaDemographics(workspace, census),
   if (education != null)
@@ -263,6 +264,63 @@ AIFunction _discoverAreaData(
         fieldOffset: (arguments['fieldOffset'] as num?)?.toInt() ?? 0,
         topic: arguments['topic'] as String?,
       ),
+);
+
+AIFunction _inspectSpotLayers(MapWorkspace workspace) => AIFunctionFactory.create(
+  name: 'inspect_spot_layers',
+  description:
+      'Runs a multi-agency point-in-polygon and MapServer identify check at '
+      'latitude/longitude to discover which city, county, state and federal '
+      'layers cover that exact spot. Returns schema field names and match '
+      'counts only (never feature or owner values). Pass continuePrevious: '
+      'true to sample remaining sources when hasMore is true.',
+  parametersSchema: const {
+    'type': 'object',
+    'properties': {
+      'latitude': {
+        'type': 'number',
+        'description': 'Target WGS84 latitude (-90 to 90).',
+      },
+      'longitude': {
+        'type': 'number',
+        'description': 'Target WGS84 longitude (-180 to 180).',
+      },
+      'continuePrevious': {
+        'type': 'boolean',
+        'description': 'Set true to continue checking queued portals at the same spot.',
+      },
+    },
+    'required': ['latitude', 'longitude'],
+  },
+  callback: (arguments, {CancellationToken? cancellationToken}) async {
+    final model = workspace.requireViewModel;
+    final lat = _number(arguments['latitude']);
+    final lon = _number(arguments['longitude']);
+    if (lat == null ||
+        lon == null ||
+        !lat.isFinite ||
+        !lon.isFinite ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180) {
+      return {
+        'status': 'invalid',
+        'message': 'Provide valid finite latitude (-90..90) and longitude (-180..180).',
+      };
+    }
+    if (!model.overlaysAvailable || model.spotXray == null) {
+      return {
+        'status': 'unavailable',
+        'message': 'Spot inspection requires live mode.',
+      };
+    }
+    final report = await model.inspectSpot(
+      LatLng(lat, lon),
+      continuePrevious: arguments['continuePrevious'] == true,
+    );
+    return report.toAssistantJson();
+  },
 );
 
 /// The addresses inside the drawn area.
