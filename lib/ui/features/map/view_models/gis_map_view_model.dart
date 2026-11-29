@@ -1,4 +1,5 @@
 import 'package:riverside_atlas/data/services/household_education.dart';
+import 'package:riverside_atlas/data/services/layer_themes.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/route_view_model.dart';
 import 'package:riverside_atlas/domain/repositories/county_data_sources.dart';
 
@@ -155,6 +156,7 @@ final class GisMapViewModel extends ChangeNotifier {
   final Future<Map<String, Object?>> Function({
     String? sourceUrl,
     int fieldOffset,
+    String? topic,
   })?
   scanSources;
   final Future<HouseholdEducation> Function()? loadEducation;
@@ -164,6 +166,48 @@ final class GisMapViewModel extends ChangeNotifier {
   bool get disposed => _disposed;
   bool scanningSources = false;
   String? _lastScan;
+  String? _discoveryTopic;
+  String? get discoveryTopic => _discoveryTopic;
+  bool _pendingTopicScan = false;
+
+  void setDiscoveryTopic(String? topic) {
+    final next = DiscoveryTopic.byId(topic)?.id;
+    if (_discoveryTopic == next) return;
+    _discoveryTopic = next;
+    notifyListeners();
+    if (next != null &&
+        _discoveryPage?['hasMore'] == true &&
+        _matchingTopicFindings(next) < 3) {
+      if (scanningSources) {
+        _pendingTopicScan = true;
+      } else {
+        unawaited(refreshDiscovery(nextPage: true));
+      }
+    }
+  }
+
+  int _matchingTopicFindings(String topicId) {
+    final topic = DiscoveryTopic.byId(topicId);
+    if (topic == null) return 0;
+    final findings =
+        (_discoveryPage?['findings'] as List? ?? const []).whereType<Map>();
+    var matches = 0;
+    for (final row in findings) {
+      final rawThemes = row['themes'];
+      final List<String> themes;
+      if (rawThemes is List && rawThemes.isNotEmpty) {
+        themes = [for (final t in rawThemes) '$t'];
+      } else {
+        themes =
+            CatalogService.fromDiscovery(row)?.themes ??
+            themesForLayer(layerName: row['layer']?.toString());
+      }
+      if (topic.matchesThemes(themes)) {
+        matches++;
+      }
+    }
+    return matches;
+  }
 
   String? get _sourceFocus {
     final viewport = _lastViewport;
@@ -190,6 +234,7 @@ final class GisMapViewModel extends ChangeNotifier {
     if (scanningSources || (!nextPage && focus == _lastScan)) return;
     _lastScan = focus;
     if (focus == null) return;
+    _pendingTopicScan = false;
     scanningSources = true;
     notifyListeners();
     try {
@@ -197,7 +242,7 @@ final class GisMapViewModel extends ChangeNotifier {
       // small number of pages until there is a usable layer to show.
       final pageLimit = nextPage ? 1 : 3;
       for (var pageIndex = 0; pageIndex < pageLimit; pageIndex++) {
-        final page = await read();
+        final page = await read(topic: _discoveryTopic);
         if (_disposed ||
             focus != _sourceFocus ||
             page['status'] == 'focusChanged') {
@@ -215,7 +260,15 @@ final class GisMapViewModel extends ChangeNotifier {
     } finally {
       scanningSources = false;
       notifyListeners();
-      if (!_disposed && focus != _sourceFocus) unawaited(refreshDiscovery());
+      if (!_disposed && focus != _sourceFocus) {
+        unawaited(refreshDiscovery());
+      } else if (!_disposed &&
+          _pendingTopicScan &&
+          _discoveryTopic != null &&
+          _discoveryPage?['hasMore'] == true &&
+          _matchingTopicFindings(_discoveryTopic!) < 3) {
+        unawaited(refreshDiscovery(nextPage: true));
+      }
     }
   }
 

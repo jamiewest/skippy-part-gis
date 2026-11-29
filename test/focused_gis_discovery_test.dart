@@ -326,4 +326,215 @@ void main() {
       expect((await discovery.inspect(workspace))['findings'], isEmpty);
     },
   );
+
+  test(
+    'diversifies across tiers, carries provenance/theme metadata and avoids value leaks',
+    () async {
+      final portals = [
+        const GisPortal(
+          root: 'https://city.example.test/rest/services',
+          publisher: 'City GIS',
+          tier: PortalTier.city,
+          origin: PortalOrigin.discovered,
+        ),
+        const GisPortal(
+          root: 'https://county.example.test/rest/services',
+          publisher: 'County GIS',
+          tier: PortalTier.countyPortal,
+        ),
+        const GisPortal(
+          root: 'https://state.example.test/rest/services',
+          publisher: 'State Water Board',
+          tier: PortalTier.statewide,
+        ),
+        const GisPortal(
+          root: 'https://fed.example.test/rest/services',
+          publisher: 'FEMA',
+          tier: PortalTier.national,
+        ),
+      ];
+      final model = buildFakeMapViewModel(
+        portals: portals,
+        parcelsAvailable: false,
+      );
+      final workspace = MapWorkspace()..attach(model, _county);
+      addTearDown(model.dispose);
+      addTearDown(workspace.dispose);
+
+      final discovery = FocusedGisDiscovery(
+        MockClient((request) async {
+          final host = request.url.host;
+          final path = request.url.path;
+          if (path == '/rest/services') {
+            return switch (host) {
+              'city.example.test' => _json({
+                'services': [
+                  {'name': 'Form_1', 'type': 'MapServer'},
+                  {'name': 'Form_2', 'type': 'MapServer'},
+                  {'name': 'Form_3', 'type': 'MapServer'},
+                  {'name': 'Form_4', 'type': 'MapServer'},
+                  {'name': 'Zoning', 'type': 'MapServer'},
+                ],
+              }),
+              'county.example.test' => _json({
+                'services': [
+                  {'name': 'Building_Permits', 'type': 'FeatureServer'},
+                ],
+              }),
+              'state.example.test' => _json({
+                'services': [
+                  {'name': 'Flood_Zones', 'type': 'MapServer'},
+                ],
+              }),
+              'fed.example.test' => _json({
+                'services': [
+                  {'name': 'Fire_Hazard', 'type': 'MapServer'},
+                ],
+              }),
+              _ => http.Response('unexpected host', 404),
+            };
+          }
+          if (path.endsWith('MapServer') || path.endsWith('FeatureServer')) {
+            return _json({
+              'layers': [
+                {'id': 0},
+              ],
+            });
+          }
+          if (path.endsWith('/query')) {
+            return _json({
+              'features': [
+                {
+                  'attributes': {'SECRET_VAL': 'Private Resident Name'},
+                },
+              ],
+            });
+          }
+          final name = path.split('/')[3];
+          return _json({
+            'name': name,
+            'geometryType': 'esriGeometryPolygon',
+            'capabilities': 'Query',
+            'fields': [
+              {'name': 'OBJECTID', 'type': 'esriFieldTypeOID'},
+            ],
+          });
+        }),
+        pageSize: 16,
+      );
+
+      final result = await discovery.inspect(workspace);
+      final findings = (result['findings'] as List).cast<Map>();
+      expect(findings.map((f) => f['tier']).toSet(), {
+        'city',
+        'countyPortal',
+        'statewide',
+        'national',
+      });
+      final cityZoning = findings.firstWhere((f) => f['layer'] == 'Zoning');
+      expect(cityZoning['origin'], 'discovered');
+      expect(cityZoning['primaryTheme'], 'zoning & land use');
+      expect(cityZoning['themes'], contains('zoning & land use'));
+      expect(cityZoning['relevanceScore'], isA<int>());
+      expect(jsonEncode(result), isNot(contains('Private Resident Name')));
+    },
+  );
+
+  test(
+    'topic parameter prioritizes matching portals, folders and services',
+    () async {
+      final portals = [
+        const GisPortal(
+          root: 'https://county.example.test/rest/services',
+          publisher: 'County GIS',
+          tier: PortalTier.countyPortal,
+        ),
+        const GisPortal(
+          root: 'https://fema.example.test/rest/services',
+          publisher: 'FEMA',
+          tier: PortalTier.national,
+        ),
+      ];
+      final model = buildFakeMapViewModel(
+        portals: portals,
+        parcelsAvailable: false,
+      );
+      final workspace = MapWorkspace()..attach(model, _county);
+      addTearDown(model.dispose);
+      addTearDown(workspace.dispose);
+
+      final discovery = FocusedGisDiscovery(
+        MockClient((request) async {
+          final host = request.url.host;
+          final path = request.url.path;
+          if (path == '/rest/services') {
+            return host == 'fema.example.test'
+                ? _json({
+                    'services': [
+                      {'name': 'Flood_Hazard', 'type': 'MapServer'},
+                    ],
+                  })
+                : _json({
+                    'folders': ['Planning', 'Flood_Control'],
+                    'services': [
+                      {'name': 'Parcels', 'type': 'MapServer'},
+                    ],
+                  });
+          }
+          if (path == '/rest/services/Flood_Control') {
+            return _json({
+              'services': [
+                {'name': 'Flood_Control/Levees', 'type': 'MapServer'},
+              ],
+            });
+          }
+          if (path == '/rest/services/Planning') {
+            return _json({
+              'services': [
+                {'name': 'Planning/Zoning', 'type': 'MapServer'},
+              ],
+            });
+          }
+          if (path.endsWith('MapServer')) {
+            return _json({
+              'layers': [
+                {'id': 0},
+              ],
+            });
+          }
+          if (path.endsWith('/query')) {
+            return _json({
+              'features': [
+                {
+                  'attributes': {'OBJECTID': 1},
+                },
+              ],
+            });
+          }
+          final name = path.split('/')[path.split('/').length - 3];
+          return _json({
+            'name': name,
+            'geometryType': 'esriGeometryPolygon',
+            'capabilities': 'Query',
+            'fields': [
+              {'name': 'OBJECTID', 'type': 'esriFieldTypeOID'},
+            ],
+          });
+        }),
+        pageSize: 8,
+      );
+
+      final result = await discovery.inspect(workspace, topic: 'hazards');
+      expect(result['activeTopic'], 'hazards');
+      final findings = (result['findings'] as List).cast<Map>();
+      expect(
+        findings.any((f) => f['layer'] == 'Flood_Hazard'),
+        isTrue,
+      );
+      expect(
+        findings.any((f) => f['layer'] == 'Zoning'),
+        isFalse,
+      );
+    },
+  );
 }

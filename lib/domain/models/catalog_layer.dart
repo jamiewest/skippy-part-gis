@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:riverside_atlas/data/services/layer_themes.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 
 /// How a catalogue entry can be drawn on the map.
@@ -63,17 +64,35 @@ final class CatalogService {
       caseSensitive: false,
     ).firstMatch(url.toString());
     if (match == null) return null;
+    final tierName = row['tier']?.toString();
+    final tier =
+        PortalTier.values.where((value) => value.name == tierName).firstOrNull ??
+        PortalTier.partner;
+    final originName = row['origin']?.toString();
+    final origin =
+        PortalOrigin.values
+            .where((value) => value.name == originName)
+            .firstOrNull ??
+        PortalOrigin.registered;
+    final rawThemes = row['themes'];
+    final themes = rawThemes is List && rawThemes.isNotEmpty
+        ? [for (final t in rawThemes) '$t']
+        : themesForLayer(
+            serviceName: match[2]!,
+            layerName: row['layer'] as String?,
+          );
     return CatalogService(
       portal: GisPortal(
         root: match[1]!,
         publisher: row['publisher'] as String? ?? url.host,
-        tier: PortalTier.partner,
+        tier: tier,
+        origin: origin,
       ),
       name: match[2]!,
       type: match[3]!,
       layerId: int.parse(match[4]!),
       layerTitle: row['layer'] as String?,
-      themes: const [],
+      themes: List.unmodifiable(themes),
     );
   }
 

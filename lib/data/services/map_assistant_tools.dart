@@ -236,17 +236,32 @@ AIFunction _discoverAreaData(
         'description':
             'Optional starting column; use nextFieldOffset from the prior result.',
       },
+      'topic': {
+        'type': 'string',
+        'enum': [
+          'parcels',
+          'hazards',
+          'civic',
+          'infrastructure',
+          'environment',
+          'reference',
+        ],
+        'description':
+            'Optional civic topic to prioritize during this scan page.',
+      },
     },
   },
   callback: (arguments, {CancellationToken? cancellationToken}) =>
       workspace.requireViewModel.scanSources?.call(
         sourceUrl: arguments['sourceUrl'] as String?,
         fieldOffset: (arguments['fieldOffset'] as num?)?.toInt() ?? 0,
+        topic: arguments['topic'] as String?,
       ) ??
       discovery.inspect(
         workspace,
         sourceUrl: arguments['sourceUrl'] as String?,
         fieldOffset: (arguments['fieldOffset'] as num?)?.toInt() ?? 0,
+        topic: arguments['topic'] as String?,
       ),
 );
 

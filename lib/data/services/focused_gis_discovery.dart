@@ -1,11 +1,12 @@
-import 'package:latlong2/latlong.dart';
-import 'package:riverside_atlas/data/services/county_source.dart';
-import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/data/services/arcgis_json.dart';
+import 'package:riverside_atlas/data/services/county_source.dart';
+import 'package:riverside_atlas/data/services/layer_themes.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
+import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
 
 /// Incrementally samples every available catalogue, including inactive layers.
@@ -25,6 +26,7 @@ final class FocusedGisDiscovery {
     MapWorkspace workspace, {
     String? sourceUrl,
     int fieldOffset = 0,
+    String? topic,
   }) async {
     // Serialize callers, but capture the focus again after waiting: the user
     // may have changed counties while an earlier page was in flight.
@@ -35,6 +37,7 @@ final class FocusedGisDiscovery {
       workspace,
       sourceUrl: sourceUrl,
       fieldOffset: fieldOffset,
+      topic: topic,
     );
     _pending = future;
     try {
@@ -48,7 +51,9 @@ final class FocusedGisDiscovery {
     MapWorkspace workspace, {
     String? sourceUrl,
     int fieldOffset = 0,
+    String? topic,
   }) async {
+    final activeTopic = DiscoveryTopic.byId(topic);
     final model = workspace.requireViewModel;
     final selectedCounty = workspace.requireCounty;
     if (!model.overlaysAvailable) {
@@ -92,11 +97,34 @@ final class FocusedGisDiscovery {
     if (scan == null || scan.key != key || !identical(scan.model, model)) {
       scan = _scan = _Scan(key, model, geometry);
       if (county?.layers case final layers?) {
+        final parcelUrl = layers.parcelQuery.toString().replaceFirst(
+          RegExp(r'/query$'),
+          '',
+        );
+        final svcMatch = RegExp(
+          r'/rest/services/(.+)/(?:MapServer|FeatureServer)/\d+$',
+          caseSensitive: false,
+        ).firstMatch(parcelUrl);
+        final serviceName = svcMatch?[1] ?? '';
+        final parcelTier = county!.isStatewideSourced
+            ? PortalTier.statewide
+            : county.detectedParcels != null
+            ? PortalTier.partner
+            : PortalTier.countyPortal;
+        final parcelOrigin = county.detectedParcels != null
+            ? PortalOrigin.discovered
+            : PortalOrigin.registered;
         scan.add(
           _Job(
-            layers.parcelQuery.toString().replaceFirst(RegExp(r'/query$'), ''),
-            county?.detectedParcels?.publisherLabel ?? layers.parcelQuery.host,
+            parcelUrl,
+            county.detectedParcels?.publisherLabel ?? layers.parcelQuery.host,
             _Kind.layer,
+            tier: parcelTier,
+            origin: parcelOrigin,
+            portalKey: layers.parcelQuery.host,
+            serviceName: serviceName,
+            label: serviceName,
+            seed: true,
           ),
         );
       }
@@ -109,12 +137,30 @@ final class FocusedGisDiscovery {
         for (final city in county.cities)
           if (city.bounds.intersects(bounds)) ...city.portals,
       ]) {
-        scan.add(_Job(portal.root, portal.publisher, _Kind.catalogue));
+        scan.add(
+          _Job(
+            portal.root,
+            portal.publisher,
+            _Kind.catalogue,
+            tier: portal.tier,
+            origin: portal.origin,
+            portalKey: portal.aliasKey,
+          ),
+        );
       }
       if (findPortals != null) {
         try {
           for (final portal in await findPortals!(county)) {
-            scan.add(_Job(portal.root, portal.publisher, _Kind.catalogue));
+            scan.add(
+              _Job(
+                portal.root,
+                portal.publisher,
+                _Kind.catalogue,
+                tier: portal.tier,
+                origin: portal.origin,
+                portalKey: portal.aliasKey,
+              ),
+            );
           }
         } on Object {
           scan.failures++;
@@ -127,7 +173,16 @@ final class FocusedGisDiscovery {
     for (final portal in model.portals.where(
       (p) => local || p.tier == PortalTier.national,
     )) {
-      scan.add(_Job(portal.root, portal.publisher, _Kind.catalogue));
+      scan.add(
+        _Job(
+          portal.root,
+          portal.publisher,
+          _Kind.catalogue,
+          tier: portal.tier,
+          origin: portal.origin,
+          portalKey: portal.aliasKey,
+        ),
+      );
     }
     final current = scan;
     if (sourceUrl == null &&
@@ -153,11 +208,26 @@ final class FocusedGisDiscovery {
           current.checked++;
           if (result['status'] == 'sampled') {
             current.findingCount++;
+            final summary = <String, Object?>{
+              for (final entry in result.entries)
+                if (entry.key != 'fields') entry.key: entry.value,
+            };
             if (current.findings.length < 60) {
-              current.findings.add({
-                for (final entry in result.entries)
-                  if (entry.key != 'fields') entry.key: entry.value,
-              });
+              current.findings.add(summary);
+            } else {
+              var worstIndex = -1;
+              var worstScore = summary['relevanceScore'] as int? ?? 0;
+              for (var i = 0; i < current.findings.length; i++) {
+                final score =
+                    current.findings[i]['relevanceScore'] as int? ?? 0;
+                if (score < worstScore) {
+                  worstScore = score;
+                  worstIndex = i;
+                }
+              }
+              if (worstIndex >= 0) {
+                current.findings[worstIndex] = summary;
+              }
             }
           }
         }
@@ -187,10 +257,11 @@ final class FocusedGisDiscovery {
           remaining > 0 &&
           current.queue.isNotEmpty &&
           DateTime.now().isBefore(deadline)) {
-        final batch = current.queue
-            .take(remaining < 4 ? remaining : 4)
-            .toList();
-        current.queue.removeRange(0, batch.length);
+        final batchCount = remaining < 4 ? remaining : 4;
+        final batch = <_Job>[
+          for (var i = 0; i < batchCount && current.queue.isNotEmpty; i++)
+            current.takeNext(activeTopic),
+        ];
         remaining -= batch.length;
         await Future.wait(batch.map(visit));
       }
@@ -213,6 +284,7 @@ final class FocusedGisDiscovery {
         'east': area.bounds.east,
         'north': area.bounds.north,
       },
+      if (activeTopic != null) 'activeTopic': activeTopic.id,
       'layersInspected': current.checked,
       'failedRequests': current.failures,
       'unsupportedServices': current.unsupported,
@@ -240,7 +312,17 @@ final class FocusedGisDiscovery {
     if (job.kind == _Kind.catalogue) {
       for (final folder
           in (data['folders'] as List? ?? []).whereType<String>()) {
-        scan.add(_Job('${job.url}/$folder', job.publisher, _Kind.catalogue));
+        scan.add(
+          _Job(
+            '${job.url}/$folder',
+            job.publisher,
+            _Kind.catalogue,
+            tier: job.tier,
+            origin: job.origin,
+            portalKey: job.portalKey,
+            label: '${job.label} $folder'.trim(),
+          ),
+        );
       }
       final root = Uri.parse(job.url);
       final marker = root.path.toLowerCase().indexOf('/rest/services');
@@ -254,22 +336,23 @@ final class FocusedGisDiscovery {
                   ),
                 )
                 .toString();
-      final services =
-          (data['services'] as List? ?? []).whereType<Map>().toList()..sort(
-            (a, b) =>
-                _priority('${b['name']}').compareTo(_priority('${a['name']}')),
-          );
-      // Insert ahead of other roots so the first page produces real samples.
-      for (final service in services.reversed) {
-        if (service['type'] == 'MapServer' ||
-            service['type'] == 'FeatureServer') {
+      for (final service
+          in (data['services'] as List? ?? []).whereType<Map>()) {
+        final svcName = service['name']?.toString() ?? '';
+        final svcType = service['type']?.toString() ?? '';
+        if (svcName.isEmpty) continue;
+        if (svcType == 'MapServer' || svcType == 'FeatureServer') {
           scan.add(
             _Job(
-              '$base/${service['name']}/${service['type']}',
+              '$base/$svcName/$svcType',
               job.publisher,
               _Kind.service,
+              tier: job.tier,
+              origin: job.origin,
+              portalKey: job.portalKey,
+              serviceName: svcName,
+              label: svcName,
             ),
-            first: true,
           );
         } else {
           scan.unsupported++;
@@ -278,15 +361,36 @@ final class FocusedGisDiscovery {
       return null;
     }
     if (job.kind == _Kind.service && data['fields'] is! List) {
-      final children = [
-        ...(data['layers'] as List? ?? []),
-        ...(data['tables'] as List? ?? []),
-      ];
-      for (final layer in children.reversed.whereType<Map>()) {
+      for (final layer in (data['layers'] as List? ?? []).whereType<Map>()) {
         if (layer['id'] is num && layer['type'] != 'Group Layer') {
           scan.add(
-            _Job('${job.url}/${layer['id']}', job.publisher, _Kind.layer),
-            first: true,
+            _Job(
+              '${job.url}/${layer['id']}',
+              job.publisher,
+              _Kind.layer,
+              tier: job.tier,
+              origin: job.origin,
+              portalKey: job.portalKey,
+              serviceName: job.serviceName,
+              label: '${job.serviceName} ${layer['name'] ?? ''}'.trim(),
+            ),
+          );
+        }
+      }
+      for (final table in (data['tables'] as List? ?? []).whereType<Map>()) {
+        if (table['id'] is num) {
+          scan.add(
+            _Job(
+              '${job.url}/${table['id']}',
+              job.publisher,
+              _Kind.layer,
+              tier: job.tier,
+              origin: job.origin,
+              portalKey: job.portalKey,
+              serviceName: job.serviceName,
+              label: '${job.serviceName} ${table['name'] ?? ''}'.trim(),
+              isTable: true,
+            ),
           );
         }
       }
@@ -303,11 +407,31 @@ final class FocusedGisDiscovery {
         .toList();
     final visibleFields = fields.skip(fieldOffset).take(24).toList();
     final nextField = fieldOffset + visibleFields.length;
+    final layerName = data['name']?.toString() ?? '';
+    final themes = themesForLayer(
+      serviceName: job.serviceName,
+      layerName: layerName,
+    );
+    final primaryTheme = themes.isEmpty ? 'other' : themes.first;
+    final hasDescription =
+        (data['description']?.toString().trim() ?? '').isNotEmpty;
+    final subject = '${job.serviceName} $layerName'.trim();
+    final baseScore = civicRelevanceScore(
+      subject,
+      tier: job.tier,
+      hasOwnerFields: owners.isNotEmpty,
+      hasDescription: hasDescription,
+    );
     final result = <String, Object?>{
       'sourceUrl': job.url,
       'publisher': job.publisher,
+      'tier': job.tier.name,
+      'origin': job.origin.name,
       'layer': data['name'],
       'geometryType': data['geometryType'],
+      'themes': themes,
+      'primaryTheme': primaryTheme,
+      'relevanceScore': baseScore,
       'parcelIdFields': parcelFields,
       'ownerFields': owners,
       'fields': [
@@ -358,18 +482,27 @@ final class FocusedGisDiscovery {
     final parcelHint =
         parcelFields.isNotEmpty || _priority('${data['name']}') > 0;
     final polygon = data['geometryType'] == 'esriGeometryPolygon';
+    final parcelCandidate =
+        polygon &&
+        parcelHint &&
+        rows.any(
+          (f) => arcGisRings(arcGisObject(f['geometry'])['rings']).isNotEmpty,
+        );
+    final relevanceScore = civicRelevanceScore(
+      subject,
+      tier: job.tier,
+      parcelOutlineCandidate: parcelCandidate,
+      hasOwnerFields: owners.isNotEmpty,
+      hasDescription: hasDescription,
+    );
     return {
       ...result,
+      'relevanceScore': relevanceScore,
       'status': rows.isEmpty ? 'emptySample' : 'sampled',
       'sampleCount': rows.length,
       'sampleLimited':
           sample['exceededTransferLimit'] == true || rows.length >= 5,
-      'parcelOutlineCandidate':
-          polygon &&
-          parcelHint &&
-          rows.any(
-            (f) => arcGisRings(arcGisObject(f['geometry'])['rings']).isNotEmpty,
-          ),
+      'parcelOutlineCandidate': parcelCandidate,
       'outlineEvidence': polygon && parcelHint
           ? 'Parcel-like schema/title; polygon geometry checked in area sample. Review before adopting.'
           : null,
@@ -400,9 +533,45 @@ final class FocusedGisDiscovery {
 enum _Kind { catalogue, service, layer }
 
 final class _Job {
-  const _Job(this.url, this.publisher, this.kind);
-  final String url, publisher;
+  const _Job(
+    this.url,
+    this.publisher,
+    this.kind, {
+    required this.tier,
+    this.origin = PortalOrigin.registered,
+    this.portalKey = '',
+    this.serviceName = '',
+    this.label = '',
+    this.isTable = false,
+    this.seed = false,
+    this.sequence = 0,
+  });
+
+  final String url;
+  final String publisher;
   final _Kind kind;
+  final PortalTier tier;
+  final PortalOrigin origin;
+  final String portalKey;
+  final String serviceName;
+  final String label;
+  final bool isTable;
+  final bool seed;
+  final int sequence;
+
+  _Job withSequence(int sequence) => _Job(
+    url,
+    publisher,
+    kind,
+    tier: tier,
+    origin: origin,
+    portalKey: portalKey,
+    serviceName: serviceName,
+    label: label,
+    isTable: isTable,
+    seed: seed,
+    sequence: sequence,
+  );
 }
 
 final class _Scan {
@@ -414,11 +583,71 @@ final class _Scan {
   bool regionalSearchStarted = false;
   final jobs = <String, _Job>{};
   final findings = <Map<String, Object?>>[];
+  final portalVisits = <String, int>{};
+  int _nextSequence = 0;
   int checked = 0, failures = 0, unsupported = 0, findingCount = 0;
-  void add(_Job job, {bool first = false}) {
-    if (jobs.containsKey(job.url.toLowerCase())) return;
-    jobs[job.url.toLowerCase()] = job;
-    first ? queue.insert(0, job) : queue.add(job);
+
+  void add(_Job job) {
+    final key = job.url.toLowerCase();
+    if (jobs.containsKey(key)) return;
+    final sequenced = job.withSequence(_nextSequence++);
+    jobs[key] = sequenced;
+    queue.add(sequenced);
+  }
+
+  _Job takeNext(DiscoveryTopic? activeTopic) {
+    var bestIndex = 0;
+    var bestScore = _jobPriority(queue.first, activeTopic);
+    for (var i = 1; i < queue.length; i++) {
+      final candidate = queue[i];
+      final score = _jobPriority(candidate, activeTopic);
+      if (score > bestScore ||
+          (score == bestScore &&
+              candidate.sequence < queue[bestIndex].sequence)) {
+        bestIndex = i;
+        bestScore = score;
+      }
+    }
+    final chosen = queue.removeAt(bestIndex);
+    if (chosen.portalKey.isNotEmpty) {
+      portalVisits[chosen.portalKey] =
+          (portalVisits[chosen.portalKey] ?? 0) + 1;
+    }
+    return chosen;
+  }
+
+  int _jobPriority(_Job job, DiscoveryTopic? activeTopic) {
+    var score = 0;
+    if (job.seed) {
+      score += 2500;
+    }
+    if (activeTopic != null) {
+      if (!job.isTable &&
+          job.label.isNotEmpty &&
+          activeTopic.matchesSubject(job.label)) {
+        score += job.kind == _Kind.catalogue ? 1600 : 2000;
+      } else if (job.kind == _Kind.catalogue &&
+          activeTopic.matchesPublisher(job.publisher)) {
+        score += 1400;
+      }
+    }
+    if (job.isTable) {
+      score += 50;
+    } else {
+      score += switch (job.kind) {
+        _Kind.layer => 400,
+        _Kind.service => 300,
+        _Kind.catalogue => 200,
+      };
+    }
+    if (!job.isTable && _priority(job.label) > 0) {
+      score += 900;
+    }
+    score += civicRelevanceScore(job.label, tier: job.tier);
+    if (job.portalKey.isNotEmpty) {
+      score -= (portalVisits[job.portalKey] ?? 0) * 120;
+    }
+    return score;
   }
 }
 

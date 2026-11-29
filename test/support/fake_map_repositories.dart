@@ -25,7 +25,11 @@ GisMapViewModel buildFakeMapViewModel({
   RouteViewModel? routing,
   PropertyOwnerRepository? owners,
   Future<HouseholdEducation> Function()? loadEducation,
-  Future<Map<String, Object?>> Function({String? sourceUrl, int fieldOffset})?
+  Future<Map<String, Object?>> Function({
+    String? sourceUrl,
+    int fieldOffset,
+    String? topic,
+  })?
   scanSources,
   LayerCatalogRepository? layerCatalog,
   OverlayFeatureRepository? overlayFeatures,

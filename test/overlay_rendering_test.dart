@@ -210,6 +210,72 @@ void main() {
       expect(themesOf('FLOOD_ZONES'), isNot(contains('zoning & land use')));
       expect(themesOf('Zoning_Districts'), contains('zoning & land use'));
     });
+
+    test('combines service path and sublayer title for theme matching', () {
+      expect(
+        themesForLayer(
+          serviceName: 'OpenData/Public',
+          layerName: 'FEMA_Flood_Hazard',
+        ),
+        contains('flood & water'),
+      );
+      expect(
+        primaryThemeForLayer(
+          serviceName: 'Planning/Map',
+          layerName: 'Zoning_Districts',
+        ),
+        'zoning & land use',
+      );
+      expect(displayThemeLabel('zoning & land use'), 'Zoning & land use');
+      expect(displayThemeLabel('other'), 'Other');
+    });
+
+    test('discoveryTopics spans every layerTheme without duplicates', () {
+      final covered = <String>{};
+      for (final topic in discoveryTopics) {
+        expect(DiscoveryTopic.byId(topic.id), topic);
+        for (final theme in topic.themes) {
+          expect(covered.add(theme), isTrue);
+        }
+      }
+      expect(covered, layerThemes.toSet());
+    });
+
+    test('civicRelevanceScore ranks civic data ahead of internal artifacts', () {
+      final parcel = civicRelevanceScore(
+        'Assessor_Parcels',
+        tier: PortalTier.countyPortal,
+        parcelOutlineCandidate: true,
+      );
+      final zoningCity = civicRelevanceScore(
+        'Zoning_Districts',
+        tier: PortalTier.city,
+      );
+      final zoningState = civicRelevanceScore(
+        'Zoning_Districts',
+        tier: PortalTier.statewide,
+      );
+      final flood = civicRelevanceScore(
+        'FEMA_Flood_Zones',
+        tier: PortalTier.national,
+      );
+      final anno = civicRelevanceScore(
+        'Parcel_Anno',
+        tier: PortalTier.countyPortal,
+      );
+      final scratch = civicRelevanceScore(
+        'TLMA_DONOTDELETE',
+        tier: PortalTier.countyPortal,
+      );
+      final form = civicRelevanceScore('Form_11', tier: PortalTier.countyPortal);
+
+      expect(parcel, greaterThan(zoningCity));
+      expect(zoningCity, greaterThan(zoningState));
+      expect(zoningState, greaterThan(flood));
+      expect(flood, greaterThan(anno));
+      expect(anno, greaterThan(scratch));
+      expect(form, lessThan(0));
+    });
   });
 
   group('portal registry', () {

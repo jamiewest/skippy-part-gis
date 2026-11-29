@@ -235,10 +235,11 @@ final class AppDependencies {
         geocoder: PhotonRouteGeocoder(client, endpoint: geocodingEndpoint),
       ),
       countyName: county.displayName,
-      scanSources: ({sourceUrl, fieldOffset = 0}) => discovery.inspect(
+      scanSources: ({sourceUrl, fieldOffset = 0, topic}) => discovery.inspect(
         workspace,
         sourceUrl: sourceUrl,
         fieldOffset: fieldOffset,
+        topic: topic,
       ),
       loadEducation: () => HouseholdEducationService(client).rank(county.fips),
       countyExtent: county.extent,
