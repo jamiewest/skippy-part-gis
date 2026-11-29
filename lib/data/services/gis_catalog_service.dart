@@ -17,13 +17,15 @@ import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 /// Results are cached for the life of the session. The county catalogues
 /// change on the order of months; re-reading one per app run is not worth a
 /// database migration.
-final class GisCatalogService implements LayerCatalogRepository {
+final class GisCatalogService
+    implements LayerCatalogRepository, LayerLegendRepository {
   /// Creates a catalogue reader over the shared HTTP client.
   GisCatalogService(this._client);
 
   final http.Client _client;
   final Map<String, List<CatalogService>> _cache = {};
   final Map<String, Map<String, Object?>> _metadata = {};
+  final Map<String, Map<String, Object?>> _legends = {};
 
   @override
   Future<List<CatalogService>> listServices(GisPortal portal) async {
@@ -66,8 +68,21 @@ final class GisCatalogService implements LayerCatalogRepository {
   }
 
   @override
+  Future<Map<String, Object?>> legend(CatalogService service) async {
+    final key = service.serviceUri.toString();
+    if (_legends[key] case final cached?) {
+      return cached;
+    }
+    return _legends[key] = await _read(
+      Uri.parse('${service.serviceUri}/legend'),
+    );
+  }
+
+  @override
   void forget(GisPortal portal) {
     _cache.remove(portal.root);
+    _metadata.removeWhere((id, _) => id.startsWith(portal.root));
+    _legends.removeWhere((uri, _) => uri.startsWith(portal.root));
   }
 
   List<CatalogService> _parse(GisPortal portal, Object? raw) {

@@ -236,4 +236,181 @@ void main() {
 
     await _settle(tester);
   });
+
+  testWidgets(
+    'uniqueValue drawingInfo renders publisher colors, dashed lines, and matches identified color',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final viewModel = buildFakeMapViewModel(
+        layerCatalog: _StyledCatalog(),
+        overlayFeatures: _TwoCategoryFeatures(),
+        portals: const [_portal],
+      );
+      addTearDown(viewModel.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AtlasTheme.light,
+          home: GisMapScreen(
+            viewModel: viewModel,
+            initialCenter: const LatLng(33.95, -117.35),
+            initialBounds: const GeoBounds(
+              west: -117.4,
+              south: 33.9,
+              east: -117.3,
+              north: 34.0,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      viewModel.toggleOverlay(
+        const CatalogService(
+          portal: _portal,
+          name: 'Planning/Zoning',
+          type: 'FeatureServer',
+          layerId: 0,
+          layerTitle: 'Zoning Districts',
+          themes: ['zoning & land use'],
+        ),
+      );
+      await _settle(tester);
+      await _settle(tester);
+
+      final polygons = tester
+          .widgetList<PolygonLayer>(
+            find.byType(PolygonLayer, skipOffstage: false),
+          )
+          .expand((layer) => layer.polygons)
+          .toList();
+      final lines = tester
+          .widgetList<PolylineLayer>(
+            find.byType(PolylineLayer, skipOffstage: false),
+          )
+          .expand((layer) => layer.polylines)
+          .toList();
+      final circles = tester
+          .widgetList<CircleLayer>(
+            find.byType(CircleLayer, skipOffstage: false),
+          )
+          .expand((layer) => layer.circles)
+          .toList();
+
+      expect(
+        polygons.any(
+          (p) =>
+              p.borderColor.toARGB32() ==
+              const Color.fromRGBO(220, 40, 40, 0.75).toARGB32(),
+        ),
+        isTrue,
+      );
+      expect(
+        polygons.any(
+          (p) =>
+              p.borderColor.toARGB32() ==
+              const Color.fromRGBO(40, 140, 60, 0.75).toARGB32(),
+        ),
+        isTrue,
+      );
+      expect(lines.any((l) => l.pattern != const StrokePattern.solid()), isTrue);
+      expect(circles, isNotEmpty);
+
+      await tester.tapAt(tester.getCenter(find.byType(FlutterMap)));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(
+        viewModel.identifiedOverlay?.color,
+        const Color.fromRGBO(220, 40, 40, 1.0),
+      );
+      await _settle(tester);
+    },
+  );
+}
+
+final class _StyledCatalog implements LayerCatalogRepository {
+  @override
+  Future<List<CatalogService>> listServices(GisPortal portal) async => const [];
+
+  @override
+  Future<Map<String, Object?>> describe(CatalogService service) async => {
+    'drawingInfo': {
+      'renderer': {
+        'type': 'uniqueValue',
+        'field1': 'ZONE',
+        'uniqueValueInfos': [
+          {
+            'value': 'C1',
+            'label': 'Commercial',
+            'symbol': {
+              'type': 'esriSFS',
+              'style': 'esriSFSSolid',
+              'color': [220, 40, 40, 255],
+              'outline': {
+                'type': 'esriSLS',
+                'style': 'esriSLSDash',
+                'color': [220, 40, 40, 255],
+                'width': 2.0,
+              },
+            },
+          },
+          {
+            'value': 'R1',
+            'label': 'Residential',
+            'symbol': {
+              'type': 'esriSFS',
+              'style': 'esriSFSSolid',
+              'color': [40, 140, 60, 255],
+              'outline': {
+                'type': 'esriSLS',
+                'style': 'esriSLSSolid',
+                'color': [40, 140, 60, 255],
+                'width': 2.0,
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  @override
+  void forget(GisPortal portal) {}
+}
+
+final class _TwoCategoryFeatures implements OverlayFeatureRepository {
+  @override
+  Future<List<OverlayFeature>> queryViewport(
+    Uri layerQuery,
+    GeoBounds bounds, {
+    int limit = 1200,
+  }) async => const [
+    OverlayFeature(
+      rings: [
+        [
+          LatLng(33.9, -117.4),
+          LatLng(33.9, -117.3),
+          LatLng(34.0, -117.3),
+          LatLng(34.0, -117.4),
+        ],
+      ],
+      paths: [
+        [LatLng(33.9, -117.4), LatLng(34.0, -117.3)],
+      ],
+      points: [LatLng(33.95, -117.35)],
+      attributes: {'ZONE': 'C1'},
+    ),
+    OverlayFeature(
+      rings: [
+        [
+          LatLng(33.8, -117.5),
+          LatLng(33.8, -117.45),
+          LatLng(33.85, -117.45),
+        ],
+      ],
+      paths: [],
+      points: [],
+      attributes: {'ZONE': 'R1'},
+    ),
+  ];
 }

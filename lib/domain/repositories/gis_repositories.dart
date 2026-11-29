@@ -87,6 +87,12 @@ abstract interface class LayerCatalogRepository {
   void forget(GisPortal portal);
 }
 
+/// Read access to publisher legend swatches for an ArcGIS service.
+abstract interface class LayerLegendRepository {
+  /// Reads `<serviceUri>/legend?f=json` for [service].
+  Future<Map<String, Object?>> legend(CatalogService service);
+}
+
 /// Finds the public map catalogues published over a place.
 ///
 /// The generated registry can only hold catalogues somebody enumerated

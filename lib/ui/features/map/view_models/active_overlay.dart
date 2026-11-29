@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
+import 'package:riverside_atlas/domain/models/geo_bounds.dart';
+import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
 
 /// Progress of one overlay the user has switched on.
 enum OverlayStatus {
@@ -98,6 +101,31 @@ final class ActiveOverlay {
   /// Features currently drawn, for a queried overlay.
   List<OverlayFeature> features = const [];
 
+  /// Publisher symbology renderer parsed from `drawingInfo`, if available.
+  OverlayRenderer? renderer;
+
+  /// Publisher legend classes from `drawingInfo` or `<service>/legend`.
+  List<OverlayLegendItem> legend = const [];
+
+  /// Publisher-advertised bounding box for this overlay in WGS84.
+  GeoBounds? extent;
+
+  /// Representative color for UI badges when uniform, falling back to [color].
+  Color get swatchColor => renderer?.primaryBadgeColor ?? color;
+
+  /// Whether this overlay uses a multi-class categorical or graduated renderer.
+  bool get isCategorical =>
+      renderer != null && renderer is! SimpleOverlayRenderer;
+
+  /// Legend items that carry a non-empty label for display in legend UI.
+  List<OverlayLegendItem> get namedLegendItems => [
+    for (final item in legend)
+      if (item.label.trim().isNotEmpty) item,
+  ];
+
+  /// Bounding box used by zoom-to-layer actions.
+  GeoBounds? get usableExtent => extent ?? _featuresExtent(features);
+
   /// Why this overlay is not drawing, when it is not.
   String? message;
 
@@ -157,6 +185,20 @@ final class ActiveOverlay {
   bool get isImagery =>
       service.render == OverlayRender.exportImage ||
       service.render == OverlayRender.imageServer;
+}
+
+GeoBounds? _featuresExtent(List<OverlayFeature> features) {
+  final sequences = <Iterable<LatLng>>[
+    for (final feature in features) ...[
+      ...feature.rings,
+      ...feature.paths,
+      if (feature.points.isNotEmpty) feature.points,
+    ],
+  ];
+  if (sequences.isEmpty) {
+    return null;
+  }
+  return GeoBounds.enclosing(sequences);
 }
 
 String _formatCount(int value) => '$value'.replaceAllMapped(

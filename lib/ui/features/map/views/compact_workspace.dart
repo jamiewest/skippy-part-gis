@@ -563,6 +563,10 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
       viewModel: model,
       compact: true,
       initialScope: _catalogScope,
+      onZoomToOverlay: (overlay) {
+        _zoomToOverlay(widget.mapController, overlay);
+        _close();
+      },
     ),
     _PhoneSurface.route => RouteBuilderPanel(
       model: model.routing!,
@@ -635,6 +639,9 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     if (overlay == null) {
       return const Center(child: Text('Choose a layer to see its details.'));
     }
+    final isActive = model.isOverlayActive(overlay.service);
+    final modelIndex = model.activeOverlays.indexOf(overlay);
+    final legendItems = overlay.namedLegendItems;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -644,19 +651,63 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
         ),
         SwitchListTile(
           title: const Text('Show on map'),
-          value: model.isOverlayActive(overlay.service),
+          value: isActive,
           onChanged: (_) => model.toggleOverlay(overlay.service),
         ),
         Text('Opacity: ${(overlay.opacity * 100).round()}%'),
         Slider(
           value: overlay.opacity,
           label: '${(overlay.opacity * 100).round()}%',
-          onChanged: model.isOverlayActive(overlay.service)
+          onChanged: isActive
               ? (value) => model.setOverlayOpacity(overlay, value)
               : null,
         ),
-        if (model.isOverlayActive(overlay.service))
-          OverlayStatusLine(overlay: overlay),
+        if (isActive) OverlayStatusLine(overlay: overlay),
+        if (overlay.usableExtent != null ||
+            (isActive && model.activeOverlays.length > 1)) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (overlay.usableExtent != null)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    _zoomToOverlay(widget.mapController, overlay);
+                    _close();
+                  },
+                  icon: const Icon(Icons.center_focus_weak, size: 18),
+                  label: const Text('Zoom to layer'),
+                ),
+              if (isActive && modelIndex >= 0 && model.activeOverlays.length > 1) ...[
+                OutlinedButton.icon(
+                  onPressed: modelIndex < model.activeOverlays.length - 1
+                      ? () => model.reorderOverlay(modelIndex, modelIndex + 1)
+                      : null,
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                  label: const Text('Draw above'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: modelIndex > 0
+                      ? () => model.reorderOverlay(modelIndex, modelIndex - 1)
+                      : null,
+                  icon: const Icon(Icons.arrow_downward, size: 18),
+                  label: const Text('Draw below'),
+                ),
+              ],
+            ],
+          ),
+        ],
+        if (legendItems.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Legend', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          OverlayLegendList(
+            items: legendItems,
+            maxItems: 30,
+            expandable: true,
+          ),
+        ],
         const SizedBox(height: 16),
         const Text('Source'),
         SelectableText(overlay.service.uri.toString()),
@@ -697,9 +748,10 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
         ),
       if (model.activeOverlays.isNotEmpty) ...[
         const ListTile(title: Text('Active layers')),
-        for (final overlay in model.activeOverlays)
+        for (final overlay in model.activeOverlays.reversed)
           ListTile(
             key: ValueKey('active-layer-${overlay.id}'),
+            leading: OverlayLegendSwatch.forOverlay(overlay, size: 18),
             title: Text(overlay.service.title),
             subtitle: OverlayStatusLine(overlay: overlay),
             trailing: const Icon(Icons.chevron_right),

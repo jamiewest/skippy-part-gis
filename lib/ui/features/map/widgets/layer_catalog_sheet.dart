@@ -4,6 +4,10 @@ import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
+import 'package:riverside_atlas/ui/features/map/widgets/active_layers_card.dart';
+
+export 'package:riverside_atlas/ui/features/map/widgets/active_layers_card.dart'
+    show OverlayStatusLine;
 
 /// Browsable list of everything a county's public catalogues publish.
 ///
@@ -23,6 +27,7 @@ class LayerCatalogSheet extends StatefulWidget {
     this.compact = false,
     this.onClose,
     this.initialScope,
+    this.onZoomToOverlay,
     super.key,
   });
 
@@ -40,6 +45,9 @@ class LayerCatalogSheet extends StatefulWidget {
   /// Optional jurisdiction scope to open directly, such as [CatalogScope.city]
   /// or [CatalogScope.state].
   final CatalogScope? initialScope;
+
+  /// Optional callback to frame an active overlay's extent on the map.
+  final ValueChanged<ActiveOverlay>? onZoomToOverlay;
 
   @override
   State<LayerCatalogSheet> createState() => _LayerCatalogSheetState();
@@ -243,7 +251,11 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
                       ),
               ),
               if (!widget.compact && viewModel.activeOverlays.isNotEmpty)
-                _ActiveOverlayBar(viewModel: viewModel, theme: theme),
+                _ActiveOverlayBar(
+                  viewModel: viewModel,
+                  theme: theme,
+                  onZoomToOverlay: widget.onZoomToOverlay,
+                ),
             ],
           ),
         );
@@ -1032,71 +1044,20 @@ class _ParcelSourceMenu extends StatelessWidget {
   }
 }
 
-/// What an active overlay is doing on the map, in one line.
-///
-/// Shown wherever active layers are listed, so every list says the same thing
-/// the same way and a layer can be checked without looking at the map.
-class OverlayStatusLine extends StatelessWidget {
-  /// Creates a status line for [overlay].
-  const OverlayStatusLine({required this.overlay, super.key});
-
-  /// The overlay described.
-  final ActiveOverlay overlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final (Widget icon, Color color) = switch (overlay.status) {
-      OverlayStatus.resolving || OverlayStatus.loading => (
-        const SizedBox.square(
-          dimension: 12,
-          child: CircularProgressIndicator(strokeWidth: 1.6),
-        ),
-        scheme.onSurfaceVariant,
-      ),
-      OverlayStatus.ready => (
-        Icon(Icons.check_circle, size: 14, color: overlay.color),
-        scheme.onSurface,
-      ),
-      OverlayStatus.empty => (
-        Icon(Icons.visibility_off_outlined, size: 14, color: scheme.tertiary),
-        scheme.tertiary,
-      ),
-      OverlayStatus.failed => (
-        Icon(Icons.error_outline, size: 14, color: scheme.error),
-        scheme.error,
-      ),
-    };
-    return Padding(
-      key: ValueKey('overlay-status-${overlay.id}'),
-      padding: const EdgeInsets.only(top: 2),
-      child: Row(
-        children: [
-          icon,
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              overlay.statusLabel,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(color: color),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ActiveOverlayBar extends StatelessWidget {
-  const _ActiveOverlayBar({required this.viewModel, required this.theme});
+  const _ActiveOverlayBar({
+    required this.viewModel,
+    required this.theme,
+    this.onZoomToOverlay,
+  });
 
   final GisMapViewModel viewModel;
   final ThemeData theme;
+  final ValueChanged<ActiveOverlay>? onZoomToOverlay;
 
   @override
   Widget build(BuildContext context) {
+    final active = viewModel.activeOverlays;
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
       child: ConstrainedBox(
@@ -1111,9 +1072,9 @@ class _ActiveOverlayBar extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      viewModel.activeOverlays.length == 1
+                      active.length == 1
                           ? '1 layer on'
-                          : '${viewModel.activeOverlays.length} layers on',
+                          : '${active.length} layers on',
                       style: theme.textTheme.titleSmall,
                     ),
                   ),
@@ -1123,48 +1084,113 @@ class _ActiveOverlayBar extends StatelessWidget {
                   ),
                 ],
               ),
-              for (final overlay in viewModel.activeOverlays)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Row(
-                    children: [
-                      Icon(Icons.circle, size: 12, color: overlay.color),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              overlay.service.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                            OverlayStatusLine(overlay: overlay),
-                          ],
-                        ),
-                      ),
-                      SizedBox(
-                        width: 110,
-                        child: Slider(
-                          value: overlay.opacity,
-                          onChanged: (value) =>
-                              viewModel.setOverlayOpacity(overlay, value),
-                        ),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () =>
-                            viewModel.toggleOverlay(overlay.service),
-                        icon: const Icon(Icons.close, size: 18),
-                        tooltip: 'Turn off',
-                      ),
-                    ],
-                  ),
-                ),
+              for (var index = active.length - 1; index >= 0; index--)
+                _buildRow(context, active[index], index, active.length),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRow(
+    BuildContext context,
+    ActiveOverlay overlay,
+    int modelIndex,
+    int total,
+  ) {
+    final canZoom = onZoomToOverlay != null && overlay.usableExtent != null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              OverlayLegendSwatch.forOverlay(overlay, size: 14),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      overlay.service.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    OverlayStatusLine(overlay: overlay),
+                  ],
+                ),
+              ),
+              if (canZoom)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => onZoomToOverlay!(overlay),
+                  icon: const Icon(Icons.center_focus_weak, size: 16),
+                  tooltip: 'Zoom to layer',
+                ),
+              if (total > 1) ...[
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: modelIndex < total - 1
+                      ? () => viewModel.reorderOverlay(
+                          modelIndex,
+                          modelIndex + 1,
+                        )
+                      : null,
+                  icon: const Icon(Icons.arrow_upward, size: 16),
+                  tooltip: 'Draw above',
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: modelIndex > 0
+                      ? () => viewModel.reorderOverlay(
+                          modelIndex,
+                          modelIndex - 1,
+                        )
+                      : null,
+                  icon: const Icon(Icons.arrow_downward, size: 16),
+                  tooltip: 'Draw below',
+                ),
+              ],
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                padding: EdgeInsets.zero,
+                onPressed: () => viewModel.toggleOverlay(overlay.service),
+                icon: const Icon(Icons.close, size: 18),
+                tooltip: 'Turn off',
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 28,
+            child: Slider(
+              value: overlay.opacity,
+              onChanged: (value) => viewModel.setOverlayOpacity(overlay, value),
+            ),
+          ),
+        ],
       ),
     );
   }

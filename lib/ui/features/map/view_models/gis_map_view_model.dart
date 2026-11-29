@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color;
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/data/services/arcgis_service.dart';
+import 'package:riverside_atlas/data/services/arcgis_symbology.dart';
 import 'package:riverside_atlas/data/services/overlay_feature_service.dart';
 import 'package:riverside_atlas/data/services/snapshot_manager.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
@@ -19,6 +20,7 @@ import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
 import 'package:riverside_atlas/domain/models/imagery_layer.dart';
+import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
@@ -981,7 +983,9 @@ final class GisMapViewModel extends ChangeNotifier {
         }
         _identifiedOverlay = OverlayIdentification(
           title: overlay.service.title,
-          color: overlay.color,
+          color:
+              overlay.renderer?.symbolFor(feature.attributes)?.badgeColor ??
+              overlay.swatchColor,
           feature: feature,
         );
         // Release the previous property and invalidate any pending owner lookup.
@@ -1785,24 +1789,39 @@ final class GisMapViewModel extends ChangeNotifier {
   /// sub-layer ids, which only the service's own metadata carries — this is
   /// the one request per service the catalogue listing deliberately skips.
   Future<void> _prepareOverlay(ActiveOverlay overlay) async {
+    final catalog = layerCatalog;
     if (overlay.service.layerId != null) {
       if (overlay.isImagery) {
         overlay.status = OverlayStatus.ready;
         notifyListeners();
+        if (catalog != null) {
+          unawaited(_enrichImageryOverlay(overlay, catalog));
+        }
         return;
       }
       overlay.featureQueries = [Uri.parse('${overlay.service.uri}/query')];
+      if (catalog != null) {
+        unawaited(_enrichSublayerVectorOverlay(overlay, catalog));
+      }
       await _loadOverlay(overlay, _lastViewport);
       return;
     }
-    final catalog = layerCatalog;
     if (overlay.isImagery || catalog == null) {
       overlay.status = OverlayStatus.ready;
       notifyListeners();
+      if (overlay.isImagery && catalog != null) {
+        unawaited(_enrichImageryOverlay(overlay, catalog));
+      }
       return;
     }
+    final Map<String, Object?> metadata;
+    final List<int> queriedIds;
     try {
-      final metadata = await catalog.describe(overlay.service);
+      metadata = await catalog.describe(overlay.service);
+      if (_disposed || !_activeOverlays.contains(overlay)) {
+        return;
+      }
+      overlay.extent = _extractExtent(metadata);
       final layers = metadata['layers'];
       final ids = <int>[
         if (layers is List<Object?>)
@@ -1811,8 +1830,9 @@ final class GisMapViewModel extends ChangeNotifier {
               if (layer['id'] case final num id)
                 if (layer['subLayerIds'] == null) id.toInt(),
       ];
+      queriedIds = ids.take(_maxQueriedSubLayers).toList(growable: false);
       overlay.featureQueries = [
-        for (final id in ids.take(_maxQueriedSubLayers))
+        for (final id in queriedIds)
           Uri.parse('${overlay.service.uri}/$id/query'),
       ];
       overlay.droppedSubLayers = ids.length - overlay.featureQueries.length;
@@ -1831,8 +1851,129 @@ final class GisMapViewModel extends ChangeNotifier {
     if (!_activeOverlays.contains(overlay)) {
       return;
     }
+    unawaited(
+      _enrichRootVectorOverlay(overlay, catalog, metadata, queriedIds),
+    );
     await _loadOverlay(overlay, _lastViewport);
   }
+
+  Future<void> _enrichImageryOverlay(
+    ActiveOverlay overlay,
+    LayerCatalogRepository catalog,
+  ) async {
+    try {
+      final metadata = await catalog.describe(overlay.service);
+      if (_disposed || !_activeOverlays.contains(overlay)) return;
+      overlay.extent ??= _extractExtent(metadata);
+    } on Object {
+      // Optional enrichment: imagery already draws via service tiles.
+    }
+    if (_disposed || !_activeOverlays.contains(overlay)) return;
+    if (overlay.service.render == OverlayRender.exportImage) {
+      final legend = await _readLegendItems(catalog, overlay.service);
+      if (_disposed || !_activeOverlays.contains(overlay)) return;
+      if (legend.isNotEmpty) {
+        overlay.legend = legend;
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _enrichSublayerVectorOverlay(
+    ActiveOverlay overlay,
+    LayerCatalogRepository catalog,
+  ) async {
+    try {
+      final metadata = await catalog.describe(overlay.service);
+      if (_disposed || !_activeOverlays.contains(overlay)) return;
+      overlay.extent ??= _extractExtent(metadata);
+      final renderer = parseArcGisRenderer(metadata['drawingInfo']);
+      if (renderer != null) {
+        overlay.renderer = renderer;
+        if (renderer.legendItems.isNotEmpty) {
+          overlay.legend = renderer.legendItems;
+        }
+      }
+    } on Object {
+      // Optional enrichment: features still draw in the fallback palette color.
+    }
+    if (_disposed || !_activeOverlays.contains(overlay)) return;
+    if (overlay.legend.isEmpty) {
+      final legend = await _readLegendItems(catalog, overlay.service);
+      if (_disposed || !_activeOverlays.contains(overlay)) return;
+      if (legend.isNotEmpty) {
+        overlay.legend = legend;
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _enrichRootVectorOverlay(
+    ActiveOverlay overlay,
+    LayerCatalogRepository catalog,
+    Map<String, Object?> rootMetadata,
+    List<int> queriedIds,
+  ) async {
+    var renderer = parseArcGisRenderer(rootMetadata['drawingInfo']);
+    CatalogService? singleChild;
+    if (queriedIds.length == 1) {
+      singleChild = CatalogService(
+        portal: overlay.service.portal,
+        name: overlay.service.name,
+        type: overlay.service.type,
+        layerId: queriedIds.single,
+        themes: overlay.service.themes,
+      );
+      if (renderer == null) {
+        try {
+          final childMetadata = await catalog.describe(singleChild);
+          if (_disposed || !_activeOverlays.contains(overlay)) return;
+          overlay.extent ??= _extractExtent(childMetadata);
+          renderer = parseArcGisRenderer(childMetadata['drawingInfo']);
+        } on Object {
+          // Optional enrichment.
+        }
+      }
+    }
+    if (_disposed || !_activeOverlays.contains(overlay)) return;
+    if (renderer != null) {
+      overlay.renderer = renderer;
+      if (renderer.legendItems.isNotEmpty) {
+        overlay.legend = renderer.legendItems;
+      }
+    }
+    if (overlay.legend.isEmpty) {
+      final legend = await _readLegendItems(
+        catalog,
+        singleChild ?? overlay.service,
+      );
+      if (_disposed || !_activeOverlays.contains(overlay)) return;
+      if (legend.isNotEmpty) {
+        overlay.legend = legend;
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<List<OverlayLegendItem>> _readLegendItems(
+    LayerCatalogRepository catalog,
+    CatalogService service,
+  ) async {
+    if (catalog case final LayerLegendRepository legends) {
+      try {
+        final raw = await legends.legend(service);
+        return parseArcGisLegend(raw, layerId: service.layerId);
+      } on Object {
+        return const [];
+      }
+    }
+    return const [];
+  }
+
+  static GeoBounds? _extractExtent(Map<String, Object?> metadata) =>
+      parseArcGisExtent(metadata['fullExtent']) ??
+      parseArcGisExtent(metadata['initialExtent']) ??
+      parseArcGisExtent(metadata['extent']);
 
   /// Reads features for [overlay] over the current viewport.
   ///

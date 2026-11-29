@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/ui/features/map/widgets/active_layers_card.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/overlay_feature_inspector.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/view_discovery_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/route_builder_panel.dart';
@@ -18,6 +19,7 @@ import 'package:riverside_atlas/domain/models/area_selection.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/imagery_layer.dart';
+import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/ui/features/map/property_clipboard_text.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
@@ -877,6 +879,8 @@ class _ControlPaneState extends State<_ControlPane> {
                       key: const Key('pane-layer-catalog'),
                       viewModel: viewModel,
                       initialScope: _catalogScope,
+                      onZoomToOverlay: (overlay) =>
+                          _zoomToOverlay(widget.mapController, overlay),
                       onClose: () => _setCatalogOpen(false),
                     ),
                   )
@@ -1284,6 +1288,15 @@ class _ToolsContent extends StatelessWidget {
               },
               showPlace: (point) => mapController.move(point, 14),
             ),
+          if (viewModel.activeOverlays.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: ActiveLayersCard(
+                viewModel: viewModel,
+                onZoomToOverlay: (overlay) =>
+                    _zoomToOverlay(mapController, overlay),
+              ),
+            ),
           if (viewModel.portals.isNotEmpty)
             _CatalogCard(viewModel: viewModel, onOpen: onOpenCatalog)
           else if (viewModel.scanSources == null &&
@@ -1323,6 +1336,16 @@ class _ToolsContent extends StatelessWidget {
           ),
         ],
         if (section == _WorkspaceSection.layers) ...[
+          if (viewModel.activeOverlays.isNotEmpty) ...[
+            _SectionLabel(label: 'ACTIVE OVERLAYS', icon: Icons.layers),
+            const SizedBox(height: 10),
+            ActiveLayersCard(
+              viewModel: viewModel,
+              onZoomToOverlay: (overlay) =>
+                  _zoomToOverlay(mapController, overlay),
+            ),
+            const SizedBox(height: 24),
+          ],
           _SectionLabel(label: 'MAP LAYERS', icon: Icons.layers_outlined),
           if (viewModel.parcelSourceLabel != null)
             Align(
@@ -1520,8 +1543,6 @@ class _CatalogCardState extends State<_CatalogCard> {
   @override
   Widget build(BuildContext context) {
     final viewModel = widget.viewModel;
-    final theme = Theme.of(context);
-    final active = viewModel.activeOverlays;
     final local = viewModel.portals.where((portal) => !portal.isWideArea);
     final localCount = local.length;
     final wideCount = viewModel.portals.length - localCount;
@@ -1549,61 +1570,9 @@ class _CatalogCardState extends State<_CatalogCard> {
                     : _openModal(context, viewModel, scope),
               ),
             ),
-          if (active.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final overlay in active)
-                    InputChip(
-                      avatar: _OverlayChipIcon(overlay: overlay),
-                      label: Text(
-                        overlay.service.title,
-                        style: theme.textTheme.labelSmall,
-                      ),
-                      tooltip: overlay.statusLabel,
-                      onDeleted: () => viewModel.toggleOverlay(overlay.service),
-                    ),
-                ],
-              ),
-            ),
         ],
       ),
     );
-  }
-}
-
-/// An active layer's colour, or what is keeping it from drawing.
-class _OverlayChipIcon extends StatelessWidget {
-  const _OverlayChipIcon({required this.overlay});
-
-  final ActiveOverlay overlay;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return switch (overlay.status) {
-      OverlayStatus.resolving || OverlayStatus.loading => SizedBox.square(
-        dimension: 12,
-        child: CircularProgressIndicator(
-          strokeWidth: 1.6,
-          color: overlay.color,
-        ),
-      ),
-      OverlayStatus.failed => Icon(
-        Icons.error_outline,
-        size: 14,
-        color: scheme.error,
-      ),
-      OverlayStatus.empty => Icon(
-        Icons.visibility_off_outlined,
-        size: 14,
-        color: scheme.tertiary,
-      ),
-      OverlayStatus.ready => Icon(Icons.circle, size: 12, color: overlay.color),
-    };
   }
 }
 
@@ -2751,15 +2720,10 @@ class _MapSurface extends StatelessWidget {
                   polygons: [
                     for (final feature in overlay.features)
                       for (final ring in feature.rings)
-                        Polygon(
-                          points: ring,
-                          color: overlay.color.withValues(
-                            alpha: 0.18 * overlay.opacity,
-                          ),
-                          borderColor: overlay.color.withValues(
-                            alpha: overlay.opacity,
-                          ),
-                          borderStrokeWidth: 1.6,
+                        _buildPolygon(
+                          overlay,
+                          ring,
+                          overlay.renderer?.symbolFor(feature.attributes),
                         ),
                   ],
                 ),
@@ -2767,12 +2731,10 @@ class _MapSurface extends StatelessWidget {
                   polylines: [
                     for (final feature in overlay.features)
                       for (final path in feature.paths)
-                        Polyline(
-                          points: path,
-                          color: overlay.color.withValues(
-                            alpha: overlay.opacity,
-                          ),
-                          strokeWidth: 2.4,
+                        _buildPolyline(
+                          overlay,
+                          path,
+                          overlay.renderer?.symbolFor(feature.attributes),
                         ),
                   ],
                 ),
@@ -2780,14 +2742,11 @@ class _MapSurface extends StatelessWidget {
                   circles: [
                     for (final feature in overlay.features)
                       for (final point in feature.points)
-                        CircleMarker(
-                          point: point,
-                          radius: 4,
-                          color: overlay.color.withValues(
-                            alpha: overlay.opacity,
-                          ),
-                          borderColor: theme.colorScheme.surface,
-                          borderStrokeWidth: 1,
+                        _buildCircle(
+                          overlay,
+                          point,
+                          overlay.renderer?.symbolFor(feature.attributes),
+                          theme.colorScheme.surface,
                         ),
                   ],
                 ),
@@ -3119,15 +3078,98 @@ class _MapSurface extends StatelessWidget {
 
   void _fitBoundary(RegionBoundary? boundary) {
     final extent = boundary?.bounds ?? viewModel.countyExtent;
-    mapController.fitCamera(
-      CameraFit.bounds(
-        bounds: LatLngBounds(
-          LatLng(extent.south, extent.west),
-          LatLng(extent.north, extent.east),
-        ),
-        padding: const EdgeInsets.all(48),
-      ),
+    _fitMapBounds(mapController, extent);
+  }
+
+  static Polygon _buildPolygon(
+    ActiveOverlay overlay,
+    List<LatLng> ring,
+    OverlaySymbol? symbol,
+  ) {
+    final fill = symbol == null
+        ? overlay.color.withValues(alpha: 0.18)
+        : symbol.fillColor;
+    final border = symbol == null ? overlay.color : symbol.strokeColor;
+    return Polygon(
+      points: ring,
+      color: fill == null || fill.a == 0
+          ? Colors.transparent
+          : fill.withValues(alpha: (fill.a * overlay.opacity).clamp(0.0, 1.0)),
+      borderColor: border == null || border.a == 0
+          ? Colors.transparent
+          : border.withValues(
+              alpha: (border.a * overlay.opacity).clamp(0.0, 1.0),
+            ),
+      borderStrokeWidth: border == null ? 0.0 : (symbol?.strokeWidth ?? 1.6),
+      pattern: symbol?.dashed == true
+          ? StrokePattern.dashed(segments: const [6, 4])
+          : const StrokePattern.solid(),
     );
+  }
+
+  static Polyline _buildPolyline(
+    ActiveOverlay overlay,
+    List<LatLng> path,
+    OverlaySymbol? symbol,
+  ) {
+    final color = symbol?.strokeColor ?? symbol?.fillColor ?? overlay.color;
+    return Polyline(
+      points: path,
+      color: color.withValues(
+        alpha: (color.a * overlay.opacity).clamp(0.0, 1.0),
+      ),
+      strokeWidth: symbol?.strokeWidth ?? 2.4,
+      pattern: symbol?.dashed == true
+          ? StrokePattern.dashed(segments: const [6, 4])
+          : const StrokePattern.solid(),
+    );
+  }
+
+  static CircleMarker _buildCircle(
+    ActiveOverlay overlay,
+    LatLng point,
+    OverlaySymbol? symbol,
+    Color fallbackBorder,
+  ) {
+    final fill = symbol?.fillColor ?? symbol?.strokeColor ?? overlay.color;
+    final hasCustomStroke =
+        symbol?.fillColor != null && symbol?.strokeColor != null;
+    final border = hasCustomStroke ? symbol!.strokeColor! : fallbackBorder;
+    return CircleMarker(
+      point: point,
+      radius: symbol?.pointRadius ?? 4.0,
+      color: fill.withValues(alpha: (fill.a * overlay.opacity).clamp(0.0, 1.0)),
+      borderColor: border.withValues(
+        alpha: (border.a * overlay.opacity).clamp(0.0, 1.0),
+      ),
+      borderStrokeWidth: hasCustomStroke ? symbol!.strokeWidth : 1.0,
+    );
+  }
+}
+
+void _fitMapBounds(MapController controller, GeoBounds rawBounds) {
+  final latSpan = (rawBounds.north - rawBounds.south).abs();
+  final lonSpan = (rawBounds.east - rawBounds.west).abs();
+  final bounds = (latSpan < 0.002 || lonSpan < 0.002)
+      ? rawBounds.inflate(
+          latitude: latSpan < 0.002 ? 0.004 : 0,
+          longitude: lonSpan < 0.002 ? 0.004 : 0,
+        )
+      : rawBounds;
+  controller.fitCamera(
+    CameraFit.bounds(
+      bounds: LatLngBounds(
+        LatLng(bounds.south, bounds.west),
+        LatLng(bounds.north, bounds.east),
+      ),
+      padding: const EdgeInsets.all(48),
+    ),
+  );
+}
+
+void _zoomToOverlay(MapController controller, ActiveOverlay overlay) {
+  if (overlay.usableExtent case final extent?) {
+    _fitMapBounds(controller, extent);
   }
 }
 
@@ -3332,15 +3374,8 @@ class _MapLegendState extends State<_MapLegend> {
           Icons.satellite_alt_outlined,
           theme.colorScheme.onSurfaceVariant,
         ),
-      for (final overlay in model.activeOverlays)
-        (
-          overlay.service.title,
-          overlay.isImagery ? Icons.image_outlined : Icons.layers_outlined,
-          overlay.isImagery
-              ? theme.colorScheme.onSurfaceVariant
-              : overlay.color,
-        ),
     ];
+    final overlays = model.activeOverlays.reversed.toList();
     return MenuAnchor(
       controller: _menu,
       menuChildren: [
@@ -3359,14 +3394,14 @@ class _MapLegendState extends State<_MapLegend> {
             ),
           ),
         ),
-        if (entries.isEmpty)
+        if (entries.isEmpty && overlays.isEmpty)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Text('Base map only'),
           ),
         for (final (label, icon, color) in entries)
           SizedBox(
-            width: 240,
+            width: 260,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               child: Row(
@@ -3376,6 +3411,40 @@ class _MapLegendState extends State<_MapLegend> {
                   Expanded(
                     child: Text(label, style: theme.textTheme.bodyMedium),
                   ),
+                ],
+              ),
+            ),
+          ),
+        for (final overlay in overlays)
+          SizedBox(
+            width: 260,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      OverlayLegendSwatch.forOverlay(overlay, size: 16),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          overlay.service.title,
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (overlay.namedLegendItems.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 26, top: 4),
+                      child: OverlayLegendList(
+                        items: overlay.namedLegendItems,
+                        maxItems: 10,
+                        swatchSize: 13,
+                      ),
+                    ),
                 ],
               ),
             ),
