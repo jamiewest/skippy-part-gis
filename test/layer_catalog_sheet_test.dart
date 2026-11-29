@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:riverside_atlas/data/services/layer_themes.dart';
 import 'package:riverside_atlas/domain/models/catalog_layer.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
@@ -202,7 +203,7 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('County map layers'), findsOneWidget);
+    expect(find.text('Published layers'), findsOneWidget);
   });
 
   testWidgets('lists the first portal grouped by theme', (tester) async {
@@ -647,4 +648,204 @@ void main() {
       expect(finder.hitTestable(), findsOneWidget, reason: label);
     }
   });
+
+  testWidgets(
+    'jurisdiction stack separates city tier and jumps straight to state scope',
+    (tester) async {
+      const cityPortal = GisPortal(
+        root: 'https://city.example.gov/arcgis/rest/services',
+        publisher: 'City of Example',
+        tier: PortalTier.city,
+      );
+      const federalPortal = GisPortal(
+        root: 'https://hazards.fema.gov/arcgis/rest/services',
+        publisher: 'FEMA',
+        tier: PortalTier.national,
+      );
+      final catalog = _ListedCatalog({
+        cityPortal.root: [('City_Zoning', 'MapServer')],
+        _countyPortal.root: [('County_Parcels', 'MapServer')],
+        _statewidePortal.root: [('State_Wildfire', 'MapServer')],
+        federalPortal.root: [('National_Flood', 'MapServer')],
+      });
+      final viewModel = _viewModel(
+        catalog: catalog,
+        portals: [cityPortal, _countyPortal, _statewidePortal, federalPortal],
+      );
+      addTearDown(viewModel.dispose);
+
+      CatalogScope? openedScope;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => openedScope == null
+                  ? JurisdictionStackStrip(
+                      viewModel: viewModel,
+                      onSelectScope: (scope) =>
+                          setState(() => openedScope = scope),
+                    )
+                  : LayerCatalogSheet(
+                      viewModel: viewModel,
+                      initialScope: openedScope,
+                    ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('City · City of Example'), findsOneWidget);
+      expect(find.text('County & local · 1'), findsOneWidget);
+      expect(find.text('State · 1'), findsOneWidget);
+      expect(find.text('Federal · 1'), findsOneWidget);
+
+      await tester.tap(find.text('State · 1'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('California State Geoportal'), findsOneWidget);
+      expect(find.text('State Wildfire'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'expands and toggles queryable and non-queryable MapServer sublayers',
+    (tester) async {
+      final catalog = _DetailedCatalog({
+        _countyPortal.root: [
+          CatalogService(
+            portal: _countyPortal,
+            name: 'Planning/Zoning',
+            type: 'FeatureServer',
+            themes: themesOf('Planning/Zoning'),
+          ),
+          CatalogService(
+            portal: _countyPortal,
+            name: 'Hazards/Flood_Map',
+            type: 'MapServer',
+            themes: themesOf('Hazards/Flood_Map'),
+          ),
+        ],
+      }, {
+        '${_countyPortal.root}|Planning/Zoning|FeatureServer': {
+          'capabilities': 'Query',
+          'layers': [
+            {'id': 0, 'name': 'Group Folder', 'type': 'Group Layer', 'subLayerIds': [1]},
+            {'id': 1, 'name': 'Zoning_Districts', 'type': 'Feature Layer'},
+          ],
+        },
+        '${_countyPortal.root}|Hazards/Flood_Map|MapServer': {
+          'capabilities': 'Map',
+          'layers': [
+            {'id': 3, 'name': 'FEMA_100Yr_Flood', 'type': 'Feature Layer'},
+          ],
+        },
+      });
+      final viewModel = _viewModel(
+        catalog: catalog,
+        portals: const [_countyPortal],
+      );
+      addTearDown(viewModel.dispose);
+      viewModel.updateViewport(
+        const GeoBounds(west: -117.55, south: 33.83, east: -117.45, north: 33.87),
+        13,
+      );
+      await _pump(tester, viewModel);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      // Both themes start expanded (order.length <= 2); expand sublayers of
+      // Planning/Zoning directly.
+      final zoningId = '${_countyPortal.root}|Planning/Zoning|FeatureServer';
+      await tester.tap(find.byKey(ValueKey('sublayers-button-$zoningId')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Group Folder'), findsNothing);
+      expect(find.text('Zoning Districts'), findsOneWidget);
+      await tester.tap(find.text('Zoning Districts'));
+      await tester.pumpAndSettle();
+
+      final vectorSub = viewModel.activeOverlays.single.service;
+      expect(vectorSub.layerId, 1);
+      expect(vectorSub.render, OverlayRender.featureQuery);
+      expect(vectorSub.uri.path, endsWith('/Planning/Zoning/FeatureServer/1'));
+
+      // Expand non-queryable MapServer sublayers.
+      final floodId = '${_countyPortal.root}|Hazards/Flood_Map|MapServer';
+      final floodSublayersButton = find.byKey(
+        ValueKey('sublayers-button-$floodId'),
+      );
+      await tester.ensureVisible(floodSublayersButton);
+      await tester.pumpAndSettle();
+      await tester.tap(floodSublayersButton);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('FEMA 100Yr Flood'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('FEMA 100Yr Flood'));
+      await tester.pumpAndSettle();
+
+      final imageSub = viewModel.activeOverlays.last.service;
+      expect(imageSub.layerId, 3);
+      expect(imageSub.queryable, isFalse);
+      expect(imageSub.render, OverlayRender.exportImage);
+      expect(imageSub.serviceUri.path, endsWith('/Hazards/Flood_Map/MapServer'));
+    },
+  );
+
+  testWidgets(
+    'unified search matches themes, loads unread portals on submit, and shows tiers',
+    (tester) async {
+      final catalog = _DetailedCatalog({
+        _countyPortal.root: [
+          CatalogService(
+            portal: _countyPortal,
+            name: 'Parcels',
+            type: 'MapServer',
+            themes: themesOf('Parcels'),
+          ),
+        ],
+        _statewidePortal.root: [
+          CatalogService(
+            portal: _statewidePortal,
+            name: 'CAL_FIRE_Zones',
+            type: 'MapServer',
+            themes: themesOf('CAL_FIRE_Zones'),
+          ),
+        ],
+      }, const {});
+      final viewModel = _viewModel(catalog: catalog);
+      addTearDown(viewModel.dispose);
+      await _pump(tester, viewModel);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'hazard');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+
+      expect(find.text('CAL FIRE Zones'), findsOneWidget);
+      expect(
+        find.textContaining('Map image · State · California State Geoportal'),
+        findsOneWidget,
+      );
+    },
+  );
+}
+
+final class _DetailedCatalog implements LayerCatalogRepository {
+  _DetailedCatalog(this.services, this.metadata);
+
+  final Map<String, List<CatalogService>> services;
+  final Map<String, Map<String, Object?>> metadata;
+
+  @override
+  Future<List<CatalogService>> listServices(GisPortal portal) async =>
+      services[portal.root] ?? const [];
+
+  @override
+  Future<Map<String, Object?>> describe(CatalogService service) async =>
+      metadata[service.id] ?? const {};
+
+  @override
+  void forget(GisPortal portal) {}
 }

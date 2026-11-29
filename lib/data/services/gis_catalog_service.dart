@@ -46,7 +46,14 @@ final class GisCatalogService implements LayerCatalogRepository {
       services.addAll(_parse(portal, listing['services']));
     }
     final drawable = services.where((service) => service.isDrawable).toList()
-      ..sort((first, second) => first.title.compareTo(second.title));
+      ..sort((first, second) {
+        final byScore = civicRelevanceScore(
+          second.name,
+          tier: portal.tier,
+        ).compareTo(civicRelevanceScore(first.name, tier: portal.tier));
+        if (byScore != 0) return byScore;
+        return first.title.toLowerCase().compareTo(second.title.toLowerCase());
+      });
     return _cache[portal.root] = List.unmodifiable(drawable);
   }
 

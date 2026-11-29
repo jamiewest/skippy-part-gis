@@ -765,6 +765,7 @@ class _ControlPaneState extends State<_ControlPane> {
       widget.viewModel.scanSources != null ||
       widget.viewModel.loadEducation != null;
   bool _catalogOpen = false;
+  CatalogScope? _catalogScope;
   bool _editingSearch = false;
   Object? _selectionAtSearch;
   AreaShape? _areaAtSearch;
@@ -774,7 +775,10 @@ class _ControlPaneState extends State<_ControlPane> {
       widget.viewModel.selectedParcel;
   AreaShape? _hiddenArea;
 
-  void _setCatalogOpen(bool open) => setState(() => _catalogOpen = open);
+  void _setCatalogOpen(bool open, [CatalogScope? scope]) => setState(() {
+    _catalogOpen = open;
+    _catalogScope = open ? scope : null;
+  });
 
   void _navigate(_WorkspaceSection section) {
     final model = widget.viewModel;
@@ -786,6 +790,7 @@ class _ControlPaneState extends State<_ControlPane> {
     setState(() {
       _section = section;
       _catalogOpen = false;
+      _catalogScope = null;
       _editingSearch = false;
       _hiddenArea = model.areaSelection?.shape;
     });
@@ -871,6 +876,7 @@ class _ControlPaneState extends State<_ControlPane> {
                     child: LayerCatalogSheet(
                       key: const Key('pane-layer-catalog'),
                       viewModel: viewModel,
+                      initialScope: _catalogScope,
                       onClose: () => _setCatalogOpen(false),
                     ),
                   )
@@ -892,7 +898,7 @@ class _ControlPaneState extends State<_ControlPane> {
                       setState(() => _editingSearch = false);
                       widget.onAddressSelected(address);
                     },
-                    onOpenCatalog: () => _setCatalogOpen(true),
+                    onOpenCatalog: (scope) => _setCatalogOpen(true, scope),
                   ),
           ),
           if (widget.onAssistant case final open?) ...[
@@ -1100,7 +1106,7 @@ class _PaneBody extends StatelessWidget {
   final GisMapViewModel viewModel;
   final MapController mapController;
   final ValueChanged<Address> onAddressSelected;
-  final VoidCallback? onOpenCatalog;
+  final ValueChanged<CatalogScope?>? onOpenCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -1243,7 +1249,7 @@ class _ToolsContent extends StatelessWidget {
   final _WorkspaceSection section;
   final GisMapViewModel viewModel;
   final MapController mapController;
-  final VoidCallback? onOpenCatalog;
+  final ValueChanged<CatalogScope?>? onOpenCatalog;
 
   @override
   Widget build(BuildContext context) {
@@ -1459,7 +1465,7 @@ class _CatalogCard extends StatefulWidget {
   final GisMapViewModel viewModel;
 
   /// Opens the catalogue beside the map. Null pushes it as a sheet.
-  final VoidCallback? onOpen;
+  final ValueChanged<CatalogScope?>? onOpen;
 
   @override
   State<_CatalogCard> createState() => _CatalogCardState();
@@ -1497,6 +1503,20 @@ class _CatalogCardState extends State<_CatalogCard> {
     });
   }
 
+  Future<void> _openModal(
+    BuildContext context,
+    GisMapViewModel viewModel,
+    CatalogScope? scope,
+  ) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => FractionallySizedBox(
+      heightFactor: 0.9,
+      child: LayerCatalogSheet(viewModel: viewModel, initialScope: scope),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final viewModel = widget.viewModel;
@@ -1507,6 +1527,7 @@ class _CatalogCardState extends State<_CatalogCard> {
     final wideCount = viewModel.portals.length - localCount;
     return Card(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListTile(
             key: const Key('open-layer-catalog'),
@@ -1514,18 +1535,20 @@ class _CatalogCardState extends State<_CatalogCard> {
             title: const Text('Browse published layers'),
             subtitle: Text(_catalogSummary(viewModel, localCount, wideCount)),
             trailing: const Icon(Icons.chevron_right),
-            onTap:
-                widget.onOpen ??
-                () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  builder: (context) => FractionallySizedBox(
-                    heightFactor: 0.9,
-                    child: LayerCatalogSheet(viewModel: viewModel),
-                  ),
-                ),
+            onTap: () => widget.onOpen != null
+                ? widget.onOpen!(null)
+                : _openModal(context, viewModel, null),
           ),
+          if (viewModel.overlaysAvailable && viewModel.portalGroups.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: JurisdictionStackStrip(
+                viewModel: viewModel,
+                onSelectScope: (scope) => widget.onOpen != null
+                    ? widget.onOpen!(scope)
+                    : _openModal(context, viewModel, scope),
+              ),
+            ),
           if (active.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -2707,11 +2730,15 @@ class _MapSurface extends StatelessWidget {
                   opacity: overlay.opacity,
                   child: TileLayer(
                     key: ValueKey('overlay-${overlay.id}'),
-                    urlTemplate: overlay.service.uri.toString(),
+                    urlTemplate: overlay.service.serviceUri.toString(),
                     tileProvider:
                         overlay.service.render == OverlayRender.imageServer
                         ? ArcGisImageTileProvider()
-                        : ArcGisExportTileProvider(),
+                        : ArcGisExportTileProvider(
+                            visibleLayers: overlay.service.layerId == null
+                                ? null
+                                : [overlay.service.layerId!],
+                          ),
                     userAgentPackageName: 'com.skippy.riversideAtlas',
                     maxNativeZoom: 20,
                     evictErrorTileStrategy: EvictErrorTileStrategy.dispose,

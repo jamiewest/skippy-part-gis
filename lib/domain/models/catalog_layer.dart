@@ -38,10 +38,17 @@ final class CatalogService {
     required this.themes,
     this.layerId,
     this.layerTitle,
+    this.queryable = true,
   });
 
   final int? layerId;
   final String? layerTitle;
+
+  /// Whether this layer supports ArcGIS `Query` operations.
+  ///
+  /// When false on a [MapServer] sublayer, the layer renders via server
+  /// `/export?layers=show:<id>` rather than vector queries.
+  final bool queryable;
 
   /// The catalogue this service was listed from.
   final GisPortal portal;
@@ -105,6 +112,9 @@ final class CatalogService {
     '${portal.root}/$name/$type${layerId == null ? '' : '/$layerId'}',
   );
 
+  /// The root service endpoint without any sublayer id.
+  Uri get serviceUri => Uri.parse('${portal.root}/$name/$type');
+
   /// The folder this service lives in, or empty at the catalogue root.
   String get folder => name.contains('/') ? name.split('/').first : '';
 
@@ -120,7 +130,9 @@ final class CatalogService {
 
   /// How this service would be drawn.
   OverlayRender get render => layerId != null
-      ? OverlayRender.featureQuery
+      ? (type == 'MapServer' && !queryable
+            ? OverlayRender.exportImage
+            : OverlayRender.featureQuery)
       : switch (type) {
           'MapServer' => OverlayRender.exportImage,
           'ImageServer' => OverlayRender.imageServer,

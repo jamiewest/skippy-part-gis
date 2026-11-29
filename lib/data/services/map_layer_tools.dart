@@ -430,6 +430,9 @@ CatalogService? _findLayer(GisMapViewModel model, Object? id) {
   for (final portal in model.portals) {
     for (final service in model.servicesIn(portal)) {
       if (service.id == id) return service;
+      for (final sublayer in model.sublayersOf(service)) {
+        if (sublayer.id == id) return sublayer;
+      }
     }
   }
   return null;

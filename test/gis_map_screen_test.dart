@@ -294,7 +294,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('County map layers'), findsOneWidget);
+    expect(find.text('Published layers'), findsOneWidget);
     expect(find.text('parcels & assessor'), findsOneWidget);
     // On a wide screen the catalogue takes over the pane rather than covering
     // the map, so a layer switched on can be seen arriving.

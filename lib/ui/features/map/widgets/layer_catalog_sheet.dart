@@ -22,6 +22,7 @@ class LayerCatalogSheet extends StatefulWidget {
     required this.viewModel,
     this.compact = false,
     this.onClose,
+    this.initialScope,
     super.key,
   });
 
@@ -36,32 +37,37 @@ class LayerCatalogSheet extends StatefulWidget {
   /// over it. Null pops the route the sheet was pushed in.
   final VoidCallback? onClose;
 
+  /// Optional jurisdiction scope to open directly, such as [CatalogScope.city]
+  /// or [CatalogScope.state].
+  final CatalogScope? initialScope;
+
   @override
   State<LayerCatalogSheet> createState() => _LayerCatalogSheetState();
 }
 
 /// How wide an area a source covers, which is how the picker is divided.
-enum _Scope {
+enum CatalogScope {
+  city('City'),
   local('Local'),
   state('State'),
   national('Federal');
 
-  const _Scope(this.label);
+  const CatalogScope(this.label);
 
   final String label;
 
-  static _Scope of(PortalGroup group) => switch (group.tier) {
-    PortalTier.statewide => _Scope.state,
-    PortalTier.national => _Scope.national,
-    PortalTier.countyPortal ||
-    PortalTier.city ||
-    PortalTier.partner => _Scope.local,
+  static CatalogScope of(PortalGroup group) => switch (group.tier) {
+    PortalTier.city => CatalogScope.city,
+    PortalTier.countyPortal || PortalTier.partner => CatalogScope.local,
+    PortalTier.statewide => CatalogScope.state,
+    PortalTier.national => CatalogScope.national,
   };
 }
 
 class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
   final TextEditingController _search = TextEditingController();
-  _Scope? _scope;
+  late CatalogScope? _scope = widget.initialScope;
+  CatalogScope? _searchFilterScope;
   String? _groupKey;
 
   @override
@@ -76,9 +82,14 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
     // A county switch replaces the view model under a sheet hosted in the
     // pane. The old county's choice means nothing in the new one.
     if (!identical(old.viewModel, widget.viewModel)) {
-      _scope = null;
+      _scope = widget.initialScope;
       _groupKey = null;
+      _searchFilterScope = null;
       _start();
+    } else if (widget.initialScope != old.initialScope &&
+        widget.initialScope != null) {
+      _scope = widget.initialScope;
+      _groupKey = null;
     }
   }
 
@@ -106,14 +117,14 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
 
   void _select(PortalGroup group) {
     setState(() {
-      _scope = _Scope.of(group);
+      _scope = CatalogScope.of(group);
       _groupKey = group.key;
     });
     widget.viewModel.openGroup(group);
   }
 
-  void _selectScope(_Scope scope, List<PortalGroup> groups) {
-    final first = groups.where((group) => _Scope.of(group) == scope);
+  void _selectScope(CatalogScope scope, List<PortalGroup> groups) {
+    final first = groups.where((group) => CatalogScope.of(group) == scope);
     if (first.firstOrNull case final group?) {
       _select(group);
     }
@@ -133,6 +144,7 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
           onClose: widget.onClose,
           search: _search,
           onSearch: (_) => setState(() {}),
+          onSubmitted: (_) => viewModel.openUnreadPortals(),
         );
         if (groups.isEmpty) {
           return Column(
@@ -153,13 +165,13 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
           );
         }
         final scopes = [
-          for (final scope in _Scope.values)
-            if (groups.any((group) => _Scope.of(group) == scope)) scope,
+          for (final scope in CatalogScope.values)
+            if (groups.any((group) => CatalogScope.of(group) == scope)) scope,
         ];
         final scope = scopes.contains(_scope) ? _scope! : scopes.first;
         final inScope = [
           for (final group in groups)
-            if (_Scope.of(group) == scope) group,
+            if (CatalogScope.of(group) == scope) group,
         ];
         final group =
             inScope.where((group) => group.key == _groupKey).firstOrNull ??
@@ -194,7 +206,7 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
                     counts: {
                       for (final scope in scopes)
                         scope: groups
-                            .where((group) => _Scope.of(group) == scope)
+                            .where((group) => CatalogScope.of(group) == scope)
                             .length,
                     },
                     onSelected: (scope) => _selectScope(scope, groups),
@@ -225,6 +237,9 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
                         viewModel: viewModel,
                         groups: groups,
                         query: query,
+                        filterScope: _searchFilterScope,
+                        onFilterScope: (scope) =>
+                            setState(() => _searchFilterScope = scope),
                       ),
               ),
               if (!widget.compact && viewModel.activeOverlays.isNotEmpty)
@@ -237,11 +252,72 @@ class _LayerCatalogSheetState extends State<LayerCatalogSheet> {
   }
 }
 
+/// Interactive pills showing each active jurisdiction tier covering the map.
+class JurisdictionStackStrip extends StatelessWidget {
+  /// Creates a jurisdiction stack strip for [viewModel].
+  const JurisdictionStackStrip({
+    required this.viewModel,
+    required this.onSelectScope,
+    super.key,
+  });
+
+  final GisMapViewModel viewModel;
+  final ValueChanged<CatalogScope> onSelectScope;
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = viewModel.portalGroups;
+    if (!viewModel.overlaysAvailable || groups.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final byScope = <CatalogScope, List<PortalGroup>>{};
+    for (final group in groups) {
+      byScope.putIfAbsent(CatalogScope.of(group), () => []).add(group);
+    }
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final scope in CatalogScope.values)
+          if (byScope[scope] case final inScope? when inScope.isNotEmpty)
+            ActionChip(
+              key: ValueKey('jurisdiction-chip-${scope.name}'),
+              visualDensity: VisualDensity.compact,
+              avatar: Icon(_scopeIcon(scope), size: 16),
+              label: Text(_scopeChipLabel(scope, inScope)),
+              onPressed: () => onSelectScope(scope),
+            ),
+      ],
+    );
+  }
+
+  static String _scopeChipLabel(
+    CatalogScope scope,
+    List<PortalGroup> inScope,
+  ) => switch (scope) {
+    CatalogScope.city =>
+      inScope.length == 1
+          ? 'City · ${inScope.single.publisher}'
+          : 'Cities · ${inScope.length}',
+    CatalogScope.local => 'County & local · ${inScope.length}',
+    CatalogScope.state => 'State · ${inScope.length}',
+    CatalogScope.national => 'Federal · ${inScope.length}',
+  };
+
+  static IconData _scopeIcon(CatalogScope scope) => switch (scope) {
+    CatalogScope.city => Icons.location_city,
+    CatalogScope.local => Icons.account_balance,
+    CatalogScope.state => Icons.map_outlined,
+    CatalogScope.national => Icons.public,
+  };
+}
+
 class _SheetHeader extends StatelessWidget {
   const _SheetHeader({
     required this.viewModel,
     required this.search,
     required this.onSearch,
+    required this.onSubmitted,
     this.onClose,
     this.showTitle = true,
   });
@@ -251,6 +327,7 @@ class _SheetHeader extends StatelessWidget {
   final VoidCallback? onClose;
   final TextEditingController search;
   final ValueChanged<String> onSearch;
+  final ValueChanged<String> onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -274,7 +351,7 @@ class _SheetHeader extends StatelessWidget {
                   ),
                 Expanded(
                   child: Text(
-                    'County map layers',
+                    'Published layers',
                     style: theme.textTheme.titleLarge,
                   ),
                 ),
@@ -302,7 +379,9 @@ class _SheetHeader extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: TextField(
               controller: search,
+              textInputAction: TextInputAction.search,
               onChanged: onSearch,
+              onSubmitted: onSubmitted,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),
                 hintText: 'Search layers from every source',
@@ -327,7 +406,7 @@ class _SheetHeader extends StatelessWidget {
   }
 }
 
-/// Local, state or federal: the first cut through dozens of sources.
+/// City, local, state or federal: the first cut through dozens of sources.
 ///
 /// A single strip of every publisher had to be scrolled sideways to find
 /// anything, and the county's own catalogue sat beside CAL FIRE and FEMA.
@@ -339,10 +418,10 @@ class _ScopeSelector extends StatelessWidget {
     required this.onSelected,
   });
 
-  final List<_Scope> scopes;
-  final _Scope active;
-  final Map<_Scope, int> counts;
-  final ValueChanged<_Scope> onSelected;
+  final List<CatalogScope> scopes;
+  final CatalogScope active;
+  final Map<CatalogScope, int> counts;
+  final ValueChanged<CatalogScope> onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -350,7 +429,7 @@ class _ScopeSelector extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: SizedBox(
         width: double.infinity,
-        child: SegmentedButton<_Scope>(
+        child: SegmentedButton<CatalogScope>(
           key: const Key('catalog-scope'),
           showSelectedIcon: false,
           segments: [
@@ -532,18 +611,22 @@ class _GroupBody extends StatelessWidget {
 ///
 /// Searching only the selected source meant guessing the publisher first,
 /// which is the thing somebody searching does not know. Sources not yet read
-/// are offered rather than read on every keystroke: the federal tier alone is
-/// dozens of requests.
+/// are offered or read on submit rather than read on every keystroke: the
+/// federal tier alone is dozens of requests.
 class _SearchBody extends StatelessWidget {
   const _SearchBody({
     required this.viewModel,
     required this.groups,
     required this.query,
+    required this.filterScope,
+    required this.onFilterScope,
   });
 
   final GisMapViewModel viewModel;
   final List<PortalGroup> groups;
   final String query;
+  final CatalogScope? filterScope;
+  final ValueChanged<CatalogScope?> onFilterScope;
 
   @override
   Widget build(BuildContext context) {
@@ -553,12 +636,36 @@ class _SearchBody extends StatelessWidget {
           group,
     ];
     final loading = groups.any(viewModel.isLoadingGroup);
-    final services = [
-      for (final group in groups)
-        for (final service in viewModel.servicesInGroup(group))
-          if (_matches(service, query)) service,
+    final seenIds = <String>{};
+    final allMatches = <CatalogService>[];
+    for (final group in groups) {
+      for (final service in viewModel.servicesInGroup(group)) {
+        if (_matches(service, query) && seenIds.add(service.id)) {
+          allMatches.add(service);
+        }
+        for (final sublayer in viewModel.sublayersOf(service)) {
+          if (_matches(sublayer, query) && seenIds.add(sublayer.id)) {
+            allMatches.add(sublayer);
+          }
+        }
+      }
+    }
+    final availableScopes = [
+      for (final scope in CatalogScope.values)
+        if (allMatches.any((s) => _scopeOfTier(s.portal.tier) == scope)) scope,
     ];
+    final activeScope =
+        filterScope != null && availableScopes.contains(filterScope)
+        ? filterScope
+        : null;
+    final services = activeScope == null
+        ? allMatches
+        : [
+            for (final service in allMatches)
+              if (_scopeOfTier(service.portal.tier) == activeScope) service,
+          ];
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (loading) const LinearProgressIndicator(minHeight: 2),
         if (unread.isNotEmpty)
@@ -576,14 +683,45 @@ class _SearchBody extends StatelessWidget {
                 ),
                 TextButton.icon(
                   key: const Key('catalog-search-all'),
-                  onPressed: () {
-                    for (final group in unread) {
-                      viewModel.openGroup(group);
-                    }
-                  },
+                  onPressed: viewModel.openUnreadPortals,
                   icon: const Icon(Icons.manage_search, size: 18),
                   label: const Text('Search them too'),
                 ),
+              ],
+            ),
+          ),
+        if (availableScopes.length > 1 || activeScope != null)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    key: const ValueKey('catalog-search-scope-all'),
+                    selected: activeScope == null,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    label: Text('All (${allMatches.length})'),
+                    onSelected: (_) => onFilterScope(null),
+                  ),
+                ),
+                for (final scope in availableScopes)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: FilterChip(
+                      key: ValueKey('catalog-search-scope-${scope.name}'),
+                      selected: activeScope == scope,
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        '${scope.label} (${allMatches.where((s) => _scopeOfTier(s.portal.tier) == scope).length})',
+                      ),
+                      onSelected: (selected) =>
+                          onFilterScope(selected ? scope : null),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -608,10 +746,22 @@ class _SearchBody extends StatelessWidget {
     );
   }
 
-  static bool _matches(CatalogService service, String query) =>
-      service.name.toLowerCase().contains(query) ||
-      service.title.toLowerCase().contains(query) ||
-      service.portal.publisher.toLowerCase().contains(query);
+  static CatalogScope _scopeOfTier(PortalTier tier) => switch (tier) {
+    PortalTier.city => CatalogScope.city,
+    PortalTier.countyPortal || PortalTier.partner => CatalogScope.local,
+    PortalTier.statewide => CatalogScope.state,
+    PortalTier.national => CatalogScope.national,
+  };
+
+  static bool _matches(CatalogService service, String rawQuery) {
+    final query = rawQuery.replaceAll('_', ' ');
+    return service.name.toLowerCase().replaceAll('_', ' ').contains(query) ||
+        service.title.toLowerCase().replaceAll('_', ' ').contains(query) ||
+        service.portal.publisher.toLowerCase().contains(query) ||
+        service.themes.any((theme) => theme.toLowerCase().contains(query)) ||
+        _tierName(service.portal.tier).toLowerCase().contains(query) ||
+        _shortTierName(service.portal.tier).toLowerCase().contains(query);
+  }
 }
 
 class _ThemedServiceList extends StatelessWidget {
@@ -633,7 +783,10 @@ class _ThemedServiceList extends StatelessWidget {
   Widget build(BuildContext context) {
     final grouped = <String, List<CatalogService>>{};
     for (final service in services) {
-      grouped.putIfAbsent(primaryThemeOf(service.name), () => []).add(service);
+      final theme = service.themes.isNotEmpty
+          ? service.themes.first
+          : primaryThemeOf(service.name);
+      grouped.putIfAbsent(theme, () => []).add(service);
     }
     final order = [
       ...layerThemes.where(grouped.containsKey),
@@ -645,7 +798,15 @@ class _ThemedServiceList extends StatelessWidget {
       itemCount: order.length,
       itemBuilder: (context, index) {
         final theme = order[index];
-        final entries = grouped[theme]!;
+        final entries = grouped[theme]!
+          ..sort((a, b) {
+            final byScore = civicRelevanceScore(
+              b.name,
+              tier: b.portal.tier,
+            ).compareTo(civicRelevanceScore(a.name, tier: a.portal.tier));
+            if (byScore != 0) return byScore;
+            return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+          });
         final on = entries.where(viewModel.isOverlayActive).length;
         return ExpansionTile(
           // Keyed by theme so a search, which reorders and refilters the
@@ -674,7 +835,7 @@ class _ThemedServiceList extends StatelessWidget {
 }
 
 /// One layer, its origin, and — once switched on — what it is doing.
-class _ServiceTile extends StatelessWidget {
+class _ServiceTile extends StatefulWidget {
   const _ServiceTile({
     required this.viewModel,
     required this.service,
@@ -688,34 +849,138 @@ class _ServiceTile extends StatelessWidget {
   final bool showPublisher;
 
   @override
+  State<_ServiceTile> createState() => _ServiceTileState();
+}
+
+class _ServiceTileState extends State<_ServiceTile> {
+  bool _sublayersOpen = false;
+
+  @override
   Widget build(BuildContext context) {
+    final viewModel = widget.viewModel;
+    final service = widget.service;
     final overlay = viewModel.activeOverlays
         .where((overlay) => overlay.id == service.id)
         .firstOrNull;
+    final canExpandSublayers =
+        service.type != 'ImageServer' && service.layerId == null;
+    final activeChildren = canExpandSublayers
+        ? viewModel.activeOverlays
+              .where(
+                (o) =>
+                    o.service.layerId != null &&
+                    o.service.portal.root == service.portal.root &&
+                    o.service.name == service.name &&
+                    o.service.type == service.type,
+              )
+              .length
+        : 0;
     // Most useful first, because a long line is cut: what the layer is,
     // which publisher and server it came from, then the publisher's own
     // folder, which is often an internal name like TLMA_GIS_DONOTDELETE.
     final origin = [
       _kindOf(service),
-      if (showPublisher) service.portal.publisher,
-      if (showServer) service.portal.serverLabel,
+      if (widget.showPublisher) _shortTierName(service.portal.tier),
+      if (widget.showPublisher) service.portal.publisher,
+      if (widget.showServer) service.portal.serverLabel,
       if (service.folder.isNotEmpty) service.folder,
+      if (service.layerId != null) 'Layer ${service.layerId}',
+      if (activeChildren > 0)
+        '$activeChildren ${activeChildren == 1 ? 'sublayer' : 'sublayers'} on',
     ].join(' · ');
-    return CheckboxListTile(
+    final secondary = service.type == 'ImageServer'
+        ? null
+        : canExpandSublayers
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                key: ValueKey('sublayers-button-${service.id}'),
+                visualDensity: VisualDensity.compact,
+                tooltip: _sublayersOpen ? 'Hide sublayers' : 'Sublayers',
+                icon: viewModel.isLoadingSublayers(service)
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                      )
+                    : Icon(
+                        _sublayersOpen
+                            ? Icons.expand_less
+                            : Icons.account_tree_outlined,
+                        size: 20,
+                      ),
+                onPressed: () {
+                  final opening = !_sublayersOpen;
+                  setState(() => _sublayersOpen = opening);
+                  if (opening) {
+                    viewModel.loadSublayers(service);
+                  }
+                },
+              ),
+              _ParcelSourceMenu(viewModel: viewModel, service: service),
+            ],
+          )
+        : _ParcelSourceMenu(viewModel: viewModel, service: service);
+    final tile = CheckboxListTile(
       dense: true,
       value: overlay != null,
       onChanged: viewModel.overlaysAvailable
           ? (_) => viewModel.toggleOverlay(service)
           : null,
-      secondary: service.type == 'ImageServer'
-          ? null
-          : _ParcelSourceMenu(viewModel: viewModel, service: service),
+      secondary: secondary,
       title: Text(service.title),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(origin, maxLines: 2, overflow: TextOverflow.ellipsis),
           if (overlay != null) OverlayStatusLine(overlay: overlay),
+        ],
+      ),
+    );
+    if (!canExpandSublayers || !_sublayersOpen) {
+      return tile;
+    }
+    final sublayers = viewModel.sublayersOf(service);
+    final message = viewModel.sublayerMessage(service);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        tile,
+        if (viewModel.isLoadingSublayers(service))
+          const Padding(
+            padding: EdgeInsets.fromLTRB(36, 0, 16, 8),
+            child: LinearProgressIndicator(minHeight: 2),
+          )
+        else if (message != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 20, bottom: 4),
+            child: _BodyNote(icon: Icons.info_outline, message: message),
+          )
+        else
+          for (final sublayer in sublayers) _sublayerTile(viewModel, sublayer),
+      ],
+    );
+  }
+
+  Widget _sublayerTile(GisMapViewModel viewModel, CatalogService sublayer) {
+    final subOverlay = viewModel.activeOverlays
+        .where((o) => o.id == sublayer.id)
+        .firstOrNull;
+    return CheckboxListTile(
+      key: ValueKey('sublayer-tile-${sublayer.id}'),
+      dense: true,
+      contentPadding: const EdgeInsets.fromLTRB(36, 0, 16, 0),
+      value: subOverlay != null,
+      onChanged: viewModel.overlaysAvailable
+          ? (_) => viewModel.toggleOverlay(sublayer)
+          : null,
+      title: Text(sublayer.title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${_kindOf(sublayer)} · Layer ${sublayer.layerId}'),
+          if (subOverlay != null) OverlayStatusLine(overlay: subOverlay),
         ],
       ),
     );
@@ -1023,4 +1288,12 @@ String _tierName(PortalTier tier) => switch (tier) {
   PortalTier.partner => 'Regional partner',
   PortalTier.statewide => 'State agency',
   PortalTier.national => 'Federal agency',
+};
+
+String _shortTierName(PortalTier tier) => switch (tier) {
+  PortalTier.countyPortal => 'County',
+  PortalTier.city => 'City',
+  PortalTier.partner => 'Regional',
+  PortalTier.statewide => 'State',
+  PortalTier.national => 'Federal',
 };

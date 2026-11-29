@@ -202,9 +202,31 @@ final class PortalGroup {
   /// The publisher's catalogue roots, in the order they were offered.
   final List<GisPortal> portals;
 
+  static final _bareHostedHost = RegExp(
+    r'^(services|tiles|vectortileservices)\d*\.arcgis\.com$',
+  );
+
   /// The key two catalogues share when they belong in one group.
-  static String keyOf(GisPortal portal) =>
-      '${portal.tier.name}|${portal.publisher.trim().toLowerCase()}';
+  ///
+  /// When a hosted organisation record is private and fell back to a bare
+  /// `services*.arcgis.com` hostname, include the hosted organisation id so
+  /// distinct private publishers are never merged into one group.
+  static String keyOf(GisPortal portal) {
+    final name = portal.publisher.trim().toLowerCase();
+    if (_bareHostedHost.hasMatch(name)) {
+      final segments = portal.uri.pathSegments;
+      final org =
+          (segments.firstOrNull == 'tiles' && segments.length > 1
+                  ? segments[1]
+                  : segments.firstOrNull)
+              ?.toLowerCase() ??
+          '';
+      if (org.isNotEmpty) {
+        return '${portal.tier.name}|$name|$org';
+      }
+    }
+    return '${portal.tier.name}|$name';
+  }
 
   /// This group's [keyOf].
   String get key => keyOf(portals.first);

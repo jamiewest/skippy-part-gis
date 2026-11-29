@@ -56,4 +56,28 @@ void main() {
     expect(PortalGroup.keyOf(county), PortalGroup.keyOf(sameName));
     expect(PortalGroup.keyOf(county), isNot(PortalGroup.keyOf(partner)));
   });
+
+  test('keeps distinct private hosted orgs apart even with bare hostnames', () {
+    const orgA = GisPortal(
+      root: 'https://services1.arcgis.com/orgAlpha12345/arcgis/rest/services',
+      publisher: 'services1.arcgis.com',
+      tier: PortalTier.partner,
+      origin: PortalOrigin.discovered,
+    );
+    const orgB = GisPortal(
+      root: 'https://services5.arcgis.com/orgBeta67890/arcgis/rest/services',
+      publisher: 'services5.arcgis.com',
+      tier: PortalTier.partner,
+      origin: PortalOrigin.discovered,
+    );
+    const orgAOtherHost = GisPortal(
+      root: 'https://services1.arcgis.com/orgOther99999/arcgis/rest/services',
+      publisher: 'services1.arcgis.com',
+      tier: PortalTier.partner,
+      origin: PortalOrigin.discovered,
+    );
+
+    expect(PortalGroup.keyOf(orgA), isNot(PortalGroup.keyOf(orgB)));
+    expect(PortalGroup.keyOf(orgA), isNot(PortalGroup.keyOf(orgAOtherHost)));
+  });
 }

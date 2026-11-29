@@ -379,6 +379,35 @@ void main() {
       expect(portal.publisher, 'maps.nctcog.org');
     },
   );
+
+  test(
+    'humanizes private hosted orgs from item credits without claiming municipal tier',
+    () async {
+      const privateRoot =
+          'https://services3.arcgis.com/AbCdEfGhIjKlMnOp/arcgis/rest/services';
+      final service = PortalDiscoveryService(
+        _arcGisOnline(
+          results: {
+            'Dallas County': [
+              for (var index = 0; index < 4; index++)
+                {
+                  ..._item('$privateRoot/Zoning_$index/FeatureServer/0'),
+                  'accessInformation': 'Town of West Hartford GIS',
+                },
+            ],
+          },
+        ),
+      );
+
+      final portal = (await service.discover(
+        county: _dallas,
+        state: _texas,
+      )).single;
+
+      expect(portal.publisher, 'Town of West Hartford GIS (hosted)');
+      expect(portal.tier, PortalTier.partner);
+    },
+  );
 }
 
 /// One municipality as TIGERweb returns it.

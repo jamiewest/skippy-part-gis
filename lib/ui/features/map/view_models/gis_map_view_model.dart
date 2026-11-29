@@ -473,6 +473,9 @@ final class GisMapViewModel extends ChangeNotifier {
   final Map<String, String> _portalMessages = {};
   final Set<String> _unreadablePortals = {};
   final Set<String> _loadingPortals = {};
+  final Map<String, List<CatalogService>> _sublayers = {};
+  final Set<String> _loadingSublayers = {};
+  final Map<String, String> _sublayerMessages = {};
   final List<ActiveOverlay> _activeOverlays = [];
 
   final StreamController<_ViewportRequest> _viewportChanges =
@@ -1595,6 +1598,109 @@ final class GisMapViewModel extends ChangeNotifier {
     }
   }
 
+  /// Leaf sublayers cached for [service], empty until [loadSublayers] runs.
+  List<CatalogService> sublayersOf(CatalogService service) =>
+      _sublayers[service.id] ?? const [];
+
+  /// Whether sublayers for [service] are being fetched right now.
+  bool isLoadingSublayers(CatalogService service) =>
+      _loadingSublayers.contains(service.id);
+
+  /// Whether sublayer metadata for [service] has already been read or failed.
+  bool hasLoadedSublayers(CatalogService service) =>
+      _sublayers.containsKey(service.id) ||
+      _sublayerMessages.containsKey(service.id);
+
+  /// Status note for [service]'s sublayers, such as an empty or error notice.
+  String? sublayerMessage(CatalogService service) =>
+      _sublayerMessages[service.id];
+
+  /// Fetches the leaf sublayers of a `MapServer` or `FeatureServer` [service].
+  Future<void> loadSublayers(CatalogService service) async {
+    final catalog = layerCatalog;
+    if (catalog == null ||
+        service.layerId != null ||
+        service.type == 'ImageServer' ||
+        _sublayers.containsKey(service.id) ||
+        _loadingSublayers.contains(service.id)) {
+      return;
+    }
+    _loadingSublayers.add(service.id);
+    _sublayerMessages.remove(service.id);
+    notifyListeners();
+    try {
+      final metadata = await catalog.describe(service);
+      if (_disposed) return;
+      final caps = metadata['capabilities']?.toString();
+      final queryable =
+          service.type == 'FeatureServer' ||
+          caps == null ||
+          caps
+              .split(',')
+              .map((s) => s.trim().toLowerCase())
+              .contains('query');
+      final items = <CatalogService>[
+        if (metadata['layers'] case final List<Object?> layers)
+          for (final raw in layers)
+            if (raw is Map<String, Object?>)
+              if (raw['id'] case final num id)
+                if (raw['subLayerIds'] == null &&
+                    raw['type'] != 'Group Layer')
+                  CatalogService(
+                    portal: service.portal,
+                    name: service.name,
+                    type: service.type,
+                    layerId: id.toInt(),
+                    layerTitle: raw['name']?.toString(),
+                    queryable: queryable,
+                    themes: themesForLayer(
+                      serviceName: service.name,
+                      layerName: raw['name']?.toString(),
+                    ),
+                  ),
+      ];
+      _sublayers[service.id] = List.unmodifiable(items);
+      if (items.isEmpty) {
+        _sublayerMessages[service.id] =
+            'This service lists no individual sublayers.';
+      }
+    } on Object {
+      _sublayerMessages[service.id] = 'Sublayers could not be read.';
+    } finally {
+      _loadingSublayers.remove(service.id);
+      notifyListeners();
+    }
+  }
+
+  /// Reads all unread portals with bounded concurrency, narrowest tier first.
+  Future<void> openUnreadPortals() async {
+    if (layerCatalog == null || !overlaysAvailable) return;
+    int tierOrder(PortalTier tier) => switch (tier) {
+      PortalTier.city => 0,
+      PortalTier.countyPortal => 1,
+      PortalTier.partner => 2,
+      PortalTier.statewide => 3,
+      PortalTier.national => 4,
+    };
+    final pending = [
+      for (final portal in portals)
+        if (!_catalogue.containsKey(portal.root) &&
+            !_unreadablePortals.contains(portal.root) &&
+            !_loadingPortals.contains(portal.root))
+          portal,
+    ]..sort((a, b) => tierOrder(a.tier).compareTo(tierOrder(b.tier)));
+    if (pending.isEmpty) return;
+    var index = 0;
+    Future<void> worker() async {
+      while (index < pending.length && !_disposed) {
+        final next = pending[index++];
+        await openPortal(next);
+      }
+    }
+
+    await Future.wait(List.generate(4, (_) => worker()));
+  }
+
   /// Switches [service] on or off.
   ///
   /// Switching one on in offline mode does nothing; [overlaysAvailable] is
@@ -1680,6 +1786,11 @@ final class GisMapViewModel extends ChangeNotifier {
   /// the one request per service the catalogue listing deliberately skips.
   Future<void> _prepareOverlay(ActiveOverlay overlay) async {
     if (overlay.service.layerId != null) {
+      if (overlay.isImagery) {
+        overlay.status = OverlayStatus.ready;
+        notifyListeners();
+        return;
+      }
       overlay.featureQueries = [Uri.parse('${overlay.service.uri}/query')];
       await _loadOverlay(overlay, _lastViewport);
       return;

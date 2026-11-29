@@ -558,6 +558,23 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
         if (extent.intersects(county.extent)) {
           tally.local++;
           tally.coverage = tally.coverage?.union(extent) ?? extent;
+          final credit = (item['accessInformation'] as String?)?.trim() ?? '';
+          if (credit.length >= 3 &&
+              credit.length <= 60 &&
+              !credit.contains('http') &&
+              credit.toLowerCase() != 'esri') {
+            tally.credits[credit] = (tally.credits[credit] ?? 0) + 1;
+          }
+          if (tally.sampleService == null && item['url'] is String) {
+            final match = RegExp(
+              r'/([^/]+)/(?:MapServer|FeatureServer|ImageServer)(?:/\d+)?/?$',
+              caseSensitive: false,
+            ).firstMatch(item['url'] as String);
+            final leaf = match?[1]?.replaceAll('_', ' ').trim();
+            if (leaf != null && leaf.isNotEmpty) {
+              tally.sampleService = leaf;
+            }
+          }
         } else {
           tally.remote++;
         }
@@ -621,12 +638,25 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
     final portals = <GisPortal>[];
     for (var index = 0; index < accepted.length; index++) {
       final tally = accepted[index];
-      final publisher = names[index] ?? Uri.parse(tally.root).host;
+      final verifiedName = names[index];
+      final String publisher;
+      final PortalTier tier;
+      if (verifiedName != null) {
+        publisher = verifiedName;
+        tier = _tierOf(verifiedName, county, state);
+      } else if (_hostedOrganisationId(tally.root) != null &&
+          tally.fallbackHostedLabel != null) {
+        publisher = tally.fallbackHostedLabel!;
+        tier = PortalTier.partner;
+      } else {
+        publisher = Uri.parse(tally.root).host;
+        tier = _tierOf(publisher, county, state);
+      }
       portals.add(
         GisPortal(
           root: tally.root,
           publisher: publisher,
-          tier: _tierOf(publisher, county, state),
+          tier: tier,
           coverage: tally.coverage,
           origin: PortalOrigin.discovered,
         ),
@@ -846,6 +876,28 @@ final class _RootTally {
   int local = 0;
   int remote = 0;
   GeoBounds? coverage;
+  final Map<String, int> credits = {};
+  String? sampleService;
+
+  /// Human-readable label for a private hosted organisation without claiming
+  /// verified government attribution.
+  String? get fallbackHostedLabel {
+    if (credits.isNotEmpty) {
+      String? best;
+      var bestCount = 0;
+      for (final entry in credits.entries) {
+        if (entry.value > bestCount) {
+          bestCount = entry.value;
+          best = entry.key;
+        }
+      }
+      if (best != null) return '$best (hosted)';
+    }
+    if (sampleService != null && sampleService!.isNotEmpty) {
+      return 'Hosted GIS ($sampleService)';
+    }
+    return null;
+  }
 
   /// Whether this root passes the geographic gate.
   bool get qualifies =>

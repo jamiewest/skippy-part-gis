@@ -62,6 +62,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   bool _syncPending = false;
   AreaShape? _draft;
   ActiveOverlay? _activeOverlay;
+  CatalogScope? _catalogScope;
   final PageStorageBucket _storage = PageStorageBucket();
   GisMapViewModel get model => widget.viewModel;
 
@@ -558,7 +559,11 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
             ),
     _PhoneSurface.layerDetail => _layerDetails(),
     _PhoneSurface.layers => _layers(),
-    _PhoneSurface.catalog => LayerCatalogSheet(viewModel: model, compact: true),
+    _PhoneSurface.catalog => LayerCatalogSheet(
+      viewModel: model,
+      compact: true,
+      initialScope: _catalogScope,
+    ),
     _PhoneSurface.route => RouteBuilderPanel(
       model: model.routing!,
       near: () => widget.mapController.camera.center,
@@ -742,8 +747,22 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
         leading: const Icon(Icons.travel_explore),
         title: const Text('Browse published layers'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => _show(_PhoneSurface.catalog),
+        onTap: () {
+          _catalogScope = null;
+          _show(_PhoneSurface.catalog);
+        },
       ),
+      if (model.overlaysAvailable && model.portalGroups.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: JurisdictionStackStrip(
+            viewModel: model,
+            onSelectScope: (scope) {
+              _catalogScope = scope;
+              _show(_PhoneSurface.catalog);
+            },
+          ),
+        ),
       if (model.imageryAvailable) _ImageryCard(viewModel: model),
     ],
   );

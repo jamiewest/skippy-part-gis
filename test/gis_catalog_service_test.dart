@@ -140,6 +140,33 @@ void main() {
         expect(services.single.name, 'OpenData/Assessor');
       },
     );
+
+    test('ranks civic services ahead of internal scratch artifacts', () async {
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/rest/services')) {
+          return http.Response(
+            jsonEncode({
+              'folders': <String>[],
+              'services': [
+                {'name': 'OpenData/Form_11', 'type': 'MapServer'},
+                {'name': 'Internal/Test_Scratch', 'type': 'FeatureServer'},
+                {'name': 'OpenData/Zoning', 'type': 'FeatureServer'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final services = await GisCatalogService(client).listServices(_portal);
+
+      expect(services.first.name, 'OpenData/Zoning');
+      expect(
+        services.map((s) => s.name),
+        containsAllInOrder(['OpenData/Zoning', 'OpenData/Form_11']),
+      );
+    });
   });
 
   group('CatalogService', () {
