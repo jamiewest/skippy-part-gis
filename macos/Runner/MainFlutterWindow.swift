@@ -3,6 +3,14 @@ import FlutterMacOS
 import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
+  private var menuObserver: NSObjectProtocol?
+
+  deinit {
+    if let observer = menuObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
@@ -15,8 +23,26 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerCsvExportChannel(with: flutterViewController.engine.binaryMessenger)
+    registerAppMenuChannel(with: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
+  }
+
+  private func registerAppMenuChannel(with messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "com.skippy.riversideAtlas/app_menu",
+      binaryMessenger: messenger
+    )
+    if let observer = menuObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    menuObserver = NotificationCenter.default.addObserver(
+      forName: .atlasOpenSettings,
+      object: nil,
+      queue: .main
+    ) { _ in
+      channel.invokeMethod("openSettings", arguments: nil)
+    }
   }
 
   private func registerCsvExportChannel(with messenger: FlutterBinaryMessenger) {

@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:extensions_flutter/extensions_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:riverside_atlas/app/atlas_info.dart';
 import 'package:riverside_atlas/app/dependencies.dart';
 import 'package:riverside_atlas/app/theme.dart';
+import 'package:riverside_atlas/data/services/app_preferences.dart';
 import 'package:riverside_atlas/domain/models/geo_bounds.dart';
 import 'package:riverside_atlas/data/services/county_source.dart';
 import 'package:riverside_atlas/data/services/us_geography.g.dart';
@@ -20,6 +24,7 @@ class RiversideAtlasApp extends StatefulWidget {
   const RiversideAtlasApp({
     required this.services,
     this.dependencies,
+    this.preferences,
     super.key,
   });
 
@@ -28,6 +33,9 @@ class RiversideAtlasApp extends StatefulWidget {
 
   /// An explicit graph, or null to resolve one from [services].
   final AppDependencies? dependencies;
+
+  /// Optional theme/UI preferences controller, injected in tests.
+  final AppPreferencesController? preferences;
 
   @override
   State<RiversideAtlasApp> createState() => _RiversideAtlasAppState();
@@ -73,10 +81,14 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
 
   late CountySource _county = _dependencies.initialCounty;
   late GisMapViewModel _viewModel = _dependencies.createMapViewModel(_county);
+  late final AppPreferencesController _preferences =
+      widget.preferences ?? AppPreferencesController();
+  bool get _ownsPreferences => widget.preferences == null;
 
   @override
   void dispose() {
     _viewModel.dispose();
+    if (_ownsPreferences) _preferences.dispose();
     // The container holds the HTTP client and the database as singletons but
     // does not close them -- neither implements the container's disposal
     // interface -- so the root widget's teardown stays the one place they are
@@ -88,29 +100,34 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
   @override
   void initState() {
     super.initState();
+    if (_ownsPreferences) unawaited(_preferences.load());
     _workspace?.attach(_viewModel, _county);
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Atlas',
-      debugShowCheckedModeBanner: false,
-      theme: AtlasTheme.light,
-      darkTheme: AtlasTheme.dark,
-      themeMode: ThemeMode.system,
-      home: GisMapScreen(
-        key: ValueKey('${_county.id}:$_hasSelectedCounty'),
-        viewModel: _viewModel,
-        assistantFactory: widget.dependencies == null
-            ? () => widget.services.getRequiredService<MapAssistant>()
-            : null,
-        initialCenter: _county.initialCenter,
-        initialBounds: _hasSelectedCounty ? _county.extent : _unitedStates,
-        countySelection: CountySelection(
-          options: _options,
-          activeId: _county.id,
-          onSelected: _selectCounty,
+    return ListenableBuilder(
+      listenable: _preferences,
+      builder: (context, _) => MaterialApp(
+        title: atlasAppName,
+        debugShowCheckedModeBanner: false,
+        theme: AtlasTheme.light,
+        darkTheme: AtlasTheme.dark,
+        themeMode: _preferences.themeMode,
+        home: GisMapScreen(
+          key: ValueKey('${_county.id}:$_hasSelectedCounty'),
+          viewModel: _viewModel,
+          preferences: _preferences,
+          assistantFactory: widget.dependencies == null
+              ? () => widget.services.getRequiredService<MapAssistant>()
+              : null,
+          initialCenter: _county.initialCenter,
+          initialBounds: _hasSelectedCounty ? _county.extent : _unitedStates,
+          countySelection: CountySelection(
+            options: _options,
+            activeId: _county.id,
+            onSelected: _selectCounty,
+          ),
         ),
       ),
     );

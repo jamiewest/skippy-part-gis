@@ -8,12 +8,16 @@ import 'package:riverside_atlas/ui/features/map/widgets/route_map_layer.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/app/theme.dart';
+import 'package:riverside_atlas/data/services/app_preferences.dart';
+import 'package:riverside_atlas/ui/features/settings/about_page.dart';
+import 'package:riverside_atlas/ui/features/settings/settings_page.dart';
 import 'package:riverside_atlas/data/services/arcgis_image_tile_provider.dart';
 import 'package:riverside_atlas/data/services/place_search_service.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
@@ -102,6 +106,7 @@ class GisMapScreen extends StatefulWidget {
   /// Creates a map workspace using [viewModel].
   const GisMapScreen({
     required this.viewModel,
+    this.preferences,
     this.countySelection,
     this.initialCenter = _defaultCenter,
     this.initialBounds,
@@ -114,6 +119,9 @@ class GisMapScreen extends StatefulWidget {
 
   /// State and commands for the map experience.
   final GisMapViewModel viewModel;
+
+  /// Persisted UI preferences, or null to manage an internal instance.
+  final AppPreferencesController? preferences;
 
   /// Counties the workspace can switch between.
   ///
@@ -165,6 +173,10 @@ class _GisMapScreenState extends State<GisMapScreen> {
       widget.assistant ?? (_resolvedAssistant ??= widget.assistantFactory!());
   final AssistantComposer _composer = AssistantComposer();
   CountyOption? _viewportCounty;
+  late final AppPreferencesController _preferences =
+      widget.preferences ?? AppPreferencesController();
+  bool get _ownsPreferences => widget.preferences == null;
+  bool _settingsOpen = false;
 
   /// Tracks which county the map is over so the workspace can offer a switch.
   ///
@@ -197,16 +209,60 @@ class _GisMapScreenState extends State<GisMapScreen> {
   @override
   void initState() {
     super.initState();
+    if (_ownsPreferences) unawaited(_preferences.load());
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      atlasAppMenuChannel.setMethodCallHandler(_handleAppMenuCall);
+    }
     widget.viewModel.initialize();
   }
 
   @override
   void dispose() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      atlasAppMenuChannel.setMethodCallHandler(null);
+    }
+    if (_ownsPreferences) _preferences.dispose();
     _composer.dispose();
     _mapController.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  Future<dynamic> _handleAppMenuCall(MethodCall call) async {
+    if (call.method == 'openSettings') {
+      unawaited(_openSettings());
+    }
+  }
+
+  Future<void> _openSettings() async {
+    if (_settingsOpen || !mounted) return;
+    _settingsOpen = true;
+    try {
+      await showAtlasSettingsPage(
+        context,
+        preferences: _preferences,
+        viewModel: widget.viewModel,
+        onOpenAssistantSettings: _hasAssistant
+            ? _openAssistantFromSettings
+            : null,
+      );
+    } finally {
+      _settingsOpen = false;
+    }
+  }
+
+  void _openAssistantFromSettings() {
+    if (!mounted || !_hasAssistant) return;
+    if (WorkspaceLayout.compactOf(context)) {
+      unawaited(_openPhoneAssistant());
+    } else {
+      setState(() => _assistantOpen = true);
+    }
+  }
+
+  Future<void> _openAbout() {
+    return showAtlasAboutPage(context);
   }
 
   @override
@@ -303,6 +359,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     constraints.maxHeight >= _desktopMinHeight) {
                   return _DesktopWorkspace(
                     onAssistant: _openDesktopAssistant,
+                    onOpenSettings: _openSettings,
                     viewModel: widget.viewModel,
                     countySelection: widget.countySelection,
                     initialCenter: widget.initialCenter,
@@ -325,6 +382,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     constraints.maxHeight >= _desktopMinHeight) {
                   return _TabletWorkspace(
                     onAssistant: _openDesktopAssistant,
+                    onOpenSettings: _openSettings,
                     viewModel: widget.viewModel,
                     countySelection: widget.countySelection,
                     initialCenter: widget.initialCenter,
@@ -349,6 +407,8 @@ class _GisMapScreenState extends State<GisMapScreen> {
                   onAssistant: !_hasAssistant || !phone
                       ? null
                       : _openPhoneAssistant,
+                  onOpenSettings: _openSettings,
+                  onOpenAbout: _openAbout,
                   viewModel: widget.viewModel,
                   countySelection: widget.countySelection,
                   initialCenter: widget.initialCenter,
@@ -450,6 +510,7 @@ class _DesktopWorkspace extends StatelessWidget {
   const _DesktopWorkspace({
     required this.viewModel,
     required this.onAssistant,
+    required this.onOpenSettings,
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
@@ -468,6 +529,7 @@ class _DesktopWorkspace extends StatelessWidget {
   });
 
   final VoidCallback? onAssistant;
+  final VoidCallback onOpenSettings;
   final GisMapViewModel viewModel;
   final CountySelection? countySelection;
   final LatLng initialCenter;
@@ -502,6 +564,7 @@ class _DesktopWorkspace extends StatelessWidget {
                   width: paneWidth,
                   child: _ControlPane(
                     onAssistant: onAssistant,
+                    onOpenSettings: onOpenSettings,
                     onWebSearch: onWebSearch,
                     countyCenter: initialCenter,
                     mapController: mapController,
@@ -575,6 +638,7 @@ class _TabletWorkspace extends StatelessWidget {
   const _TabletWorkspace({
     required this.viewModel,
     required this.onAssistant,
+    required this.onOpenSettings,
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
@@ -593,6 +657,7 @@ class _TabletWorkspace extends StatelessWidget {
   });
 
   final VoidCallback? onAssistant;
+  final VoidCallback onOpenSettings;
   final GisMapViewModel viewModel;
   final CountySelection? countySelection;
   final LatLng initialCenter;
@@ -629,6 +694,7 @@ class _TabletWorkspace extends StatelessWidget {
                       width: paneWidth,
                       child: _ControlPane(
                         onAssistant: onAssistant,
+                        onOpenSettings: onOpenSettings,
                         onWebSearch: onWebSearch,
                         countyCenter: initialCenter,
                         mapController: mapController,
@@ -773,6 +839,7 @@ class _ControlPane extends StatefulWidget {
     required this.countyCenter,
     required this.viewModel,
     required this.onAssistant,
+    required this.onOpenSettings,
     required this.mapController,
     required this.countySelection,
     required this.searchController,
@@ -785,6 +852,7 @@ class _ControlPane extends StatefulWidget {
 
   final ValueChanged<_WebSearchRequest> onWebSearch;
   final VoidCallback? onAssistant;
+  final VoidCallback onOpenSettings;
   final GisMapViewModel viewModel;
   final LatLng countyCenter;
   final MapController mapController;
@@ -870,6 +938,7 @@ class _ControlPaneState extends State<_ControlPane> {
               countyName: viewModel.countyName,
               countySelection: widget.countySelection,
               canSwitchCounty: !viewModel.snapshotStatus.isImporting,
+              onOpenSettings: widget.onOpenSettings,
               dense: dense,
             ),
           ),
@@ -994,6 +1063,7 @@ class _BrandHeader extends StatelessWidget {
     required this.countyName,
     required this.countySelection,
     required this.canSwitchCounty,
+    required this.onOpenSettings,
     this.dense = false,
   });
 
@@ -1001,6 +1071,7 @@ class _BrandHeader extends StatelessWidget {
   final String countyName;
   final CountySelection? countySelection;
   final bool canSwitchCounty;
+  final VoidCallback onOpenSettings;
 
   /// Whether to drop the mark and the wordmark for want of vertical room.
   final bool dense;
@@ -1074,6 +1145,14 @@ class _BrandHeader extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          key: const Key('open-settings-button'),
+          tooltip: 'Settings & About',
+          visualDensity: VisualDensity.compact,
+          onPressed: onOpenSettings,
+          icon: const Icon(Icons.settings_outlined, size: 19),
         ),
       ],
     );

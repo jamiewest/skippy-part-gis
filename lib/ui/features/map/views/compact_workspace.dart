@@ -19,7 +19,12 @@ class _CompactWorkspace extends StatefulWidget {
     required this.googleSearchViewBuilder,
     required this.onWebSearch,
     required this.onCloseWebSearch,
+    this.onOpenSettings,
+    this.onOpenAbout,
   });
+
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenAbout;
 
   final GisMapViewModel viewModel;
   final CountySelection? countySelection;
@@ -660,6 +665,29 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
             title: const Text('Area results'),
             onTap: () => _show(_PhoneSurface.results),
           ),
+        if (widget.onOpenSettings != null || widget.onOpenAbout != null) ...[
+          const Divider(),
+          if (widget.onOpenSettings != null)
+            ListTile(
+              key: const Key('phone-open-settings'),
+              leading: const Icon(Icons.settings_outlined),
+              title: const Text('Settings'),
+              onTap: () {
+                _close();
+                widget.onOpenSettings?.call();
+              },
+            ),
+          if (widget.onOpenAbout != null)
+            ListTile(
+              key: const Key('phone-open-about'),
+              leading: const Icon(Icons.info_outline),
+              title: const Text('About Atlas'),
+              onTap: () {
+                _close();
+                widget.onOpenAbout?.call();
+              },
+            ),
+        ],
       ],
     ),
     _PhoneSurface.downloads => ListView(
