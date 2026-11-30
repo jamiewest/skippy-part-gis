@@ -61,9 +61,9 @@ Atlas is a map-first public GIS and civic data explorer for the United States. *
 
 ## Remaining Pre-Submission Work (Outside This Docs/Config Pass)
 
-- [ ] **Design and implement dedicated Settings and About pages** (accessible from the desktop toolbar, compact workspace menu, and macOS `Atlas → Settings…` `⌘,`):
-  - **Settings page:** theme mode (`System` / `Light` / `Dark`), AI assistant & cloud-consent preferences, and local cache/snapshot management.
-  - **About page:** app version/copyright, live Privacy Policy link, GIS/OpenStreetMap (ODbL) attributions, and Open Source Licenses (`showLicensePage`).
-- [ ] **Publish the Privacy Policy** at a stable HTTPS URL (see [privacy-policy.md](privacy-policy.md)) and add that URL to App Store Connect + the About page.
+- [x] **Design and implement dedicated Settings and About pages** (accessible from the desktop/tablet sidebar Settings button, phone **Map tools → Settings / About Atlas**, and macOS `Atlas → Settings…` `⌘,`):
+  - **Settings page:** persisted theme mode (`System` / `Light` / `Dark`), active county live/offline data-mode & snapshot summary, AI assistant & privacy summary (without pre-initializing AI), and About/Licenses navigation.
+  - **About page:** app version/copyright, in-app Privacy summary (plus optional `ATLAS_PRIVACY_POLICY_URL` link), OpenStreetMap (ODbL) / U.S. Census / Esri / agency / Photon / Valhalla attributions, and Open Source Licenses (`showLicensePage`).
+- [ ] **Publish the Privacy Policy** at a stable HTTPS URL (see [privacy-policy.md](privacy-policy.md)), pass `--dart-define=ATLAS_PRIVACY_POLICY_URL=https://...` on release builds, and add that URL to App Store Connect.
 - [ ] **Complete GIS source & tile-usage sign-off** (see [gis-redistribution-checklist.md](gis-redistribution-checklist.md)), including production basemap tile policy for `tile.openstreetmap.org` and review of the embedded Google Search WebView.
 - [ ] **Archive & upload via Xcode** with Distribution signing certificates (`Mac App Distribution` / `Apple Distribution`) and provisioning profiles for team `U352758U5C`.
