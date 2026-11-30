@@ -12,8 +12,8 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
-	<!-- Address-list exports are written to the user's Downloads folder. -->
-	<key>com.apple.security.files.downloads.read-write</key>
+	<!-- Address-list exports use the native Save panel (user-selected location). -->
+	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
 </dict>
 </plist>

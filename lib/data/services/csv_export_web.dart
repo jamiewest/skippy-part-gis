@@ -4,7 +4,7 @@
 bool get canSaveCsvExport => false;
 
 /// Always throws: the web build has nowhere to write a file.
-Future<String> saveCsvExport({
+Future<String?> saveCsvExport({
   required String fileName,
   required String contents,
 }) {

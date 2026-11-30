@@ -239,6 +239,7 @@ class AreaResultsPanel extends StatelessWidget {
     final onIos = Theme.of(context).platform == TargetPlatform.iOS;
     try {
       final path = await saveCsvExport(fileName: fileName, contents: _csv());
+      if (path == null) return;
       messenger.showSnackBar(
         SnackBar(
           content: Text(
