@@ -61,7 +61,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   double _fraction = .5;
   Object? _selection;
   Object? _identified;
-  Object? _spotXray;
+  SpotXrayReport? _spotXray;
   bool _routeWasOpen = false;
   bool _syncPending = false;
   AreaShape? _draft;
@@ -115,11 +115,22 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           }
         }
         if (model.spotXrayReport != _spotXray) {
-          _spotXray = model.spotXrayReport;
-          if (_spotXray != null) {
+          final previous = _spotXray;
+          final current = model.spotXrayReport;
+          _spotXray = current;
+          final startedNewInspection =
+              current != null &&
+              (previous == null ||
+                  previous.point != current.point ||
+                  (current.status == SpotXrayStatus.loading &&
+                      previous.status != SpotXrayStatus.loading &&
+                      current.sourcesChecked == 0 &&
+                      current.hits.isEmpty &&
+                      current.failedRequests == 0));
+          if (startedNewInspection) {
             _surface = _PhoneSurface.spotXray;
             _fraction = .5;
-          } else if (_surface == _PhoneSurface.spotXray) {
+          } else if (current == null && _surface == _PhoneSurface.spotXray) {
             _surface = null;
           }
         }
@@ -149,6 +160,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
 
   void _close() {
     if (_surface == _PhoneSurface.route) model.routing?.showPanel(false);
+    if (_surface == _PhoneSurface.spotXray) model.clearSpotXray();
     setState(() => _surface = null);
     FocusManager.instance.primaryFocus?.unfocus();
   }
@@ -205,14 +217,20 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                       controller: widget.searchController,
                       focusNode: widget.searchFocus,
                       viewModel: model,
-                      onSubmitted: (_) {
-                        if (model.searchResults case [final first, ...]) {
-                          widget.onAddressSelected(first);
-                          Navigator.of(context).pop();
-                        } else if (model.placeResults case [final place, ...]) {
-                          Navigator.of(context).pop();
-                          widget.onPlaceSelected(place);
-                        }
+                      onSubmitted: (query) {
+                        _submitTopSearchResult(
+                          query: query,
+                          places: model.placeResults,
+                          addresses: model.searchResults,
+                          onAddressSelected: (address) {
+                            widget.onAddressSelected(address);
+                            Navigator.of(context).pop();
+                          },
+                          onPlaceSelected: (place) {
+                            Navigator.of(context).pop();
+                            widget.onPlaceSelected(place);
+                          },
+                        );
                       },
                     ),
                   ),
@@ -227,6 +245,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                             ),
                           )
                         : _SearchResults(
+                            query: widget.searchController.text,
                             results: model.searchResults,
                             places: model.placeResults,
                             stateCode: model.stateCode,
@@ -781,97 +800,179 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     );
   }
 
-  Widget _layers() => ListView(
-    key: const PageStorageKey('phone-layers'),
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    children: [
-      if (model.scanSources != null || model.loadEducation != null)
-        ViewDiscoveryPanel(
-          key: ObjectKey(model),
-          model: model,
-          zoomHere: () {
-            final camera = widget.mapController.camera;
-            widget.mapController.move(
-              camera.center,
-              math.max(10.0, camera.zoom),
-            );
-            _close();
-          },
-          showPlace: (point) {
-            widget.mapController.move(point, 14);
-            _close();
-          },
-        ),
-      if (model.activeOverlays.isNotEmpty) ...[
-        const ListTile(title: Text('Active layers')),
-        for (final overlay in model.activeOverlays.reversed)
-          ListTile(
-            key: ValueKey('active-layer-${overlay.id}'),
-            leading: OverlayLegendSwatch.forOverlay(overlay, size: 18),
-            title: Text(overlay.service.title),
-            subtitle: OverlayStatusLine(overlay: overlay),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              _activeOverlay = overlay;
-              _show(_PhoneSurface.layerDetail);
-            },
-          ),
-      ],
-      if (model.coverageMessage case final message?)
-        _CoverageNotice(message: message),
-      _LayerSwitch(
-        key: const Key('address-layer-switch'),
+  Widget _layers() {
+    final theme = Theme.of(context);
+    final quickLayers = [
+      (
+        key: const Key('quick-parcel-chip'),
+        icon: Icons.grid_4x4_outlined,
+        label: 'Parcels',
+        selected: model.parcelsVisible,
+        onSelected: model.parcelsAvailable
+            ? (bool enabled) =>
+                  _toggleParcelLayer(model, widget.mapController, enabled)
+            : null,
+      ),
+      (
+        key: const Key('quick-address-chip'),
         icon: Icons.location_on_outlined,
-        title: 'Addresses',
-        subtitle: 'Address points',
-        value: model.addressesVisible,
-        onChanged: model.parcelsAvailable ? model.setAddressesVisible : null,
+        label: 'Addresses',
+        selected: model.addressesVisible,
+        onSelected: model.parcelsAvailable ? model.setAddressesVisible : null,
       ),
-      _ParcelLayerSwitch(
-        viewModel: model,
-        mapController: widget.mapController,
-        title: 'Parcels',
-      ),
-      _LayerSwitch(
-        key: const Key('alpr-layer-switch'),
+      (
+        key: const Key('quick-alpr-chip'),
         icon: Icons.videocam_outlined,
-        title: 'License-plate readers',
-        subtitle: 'Flock and other ALPRs',
-        value: model.alprCamerasVisible,
-        onChanged: model.alprCamerasAvailable
+        label: 'ALPR',
+        selected: model.alprCamerasVisible,
+        onSelected: model.alprCamerasAvailable
             ? model.setAlprCamerasVisible
             : null,
       ),
-      _LayerSwitch(
-        key: const Key('boundary-layer-switch'),
+      (
+        key: const Key('quick-boundary-chip'),
         icon: Icons.polyline_outlined,
-        title: 'County boundary',
-        subtitle: model.countyName,
-        value: model.boundaryVisible,
-        onChanged: model.setBoundaryVisible,
+        label: 'Boundary',
+        selected: model.boundaryVisible,
+        onSelected: model.setBoundaryVisible,
       ),
-      ListTile(
-        key: const Key('open-layer-catalog'),
-        leading: const Icon(Icons.travel_explore),
-        title: const Text('Browse published layers'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () {
-          _catalogScope = null;
-          _show(_PhoneSurface.catalog);
-        },
-      ),
-      if (model.overlaysAvailable && model.portalGroups.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: JurisdictionStackStrip(
-            viewModel: model,
-            onSelectScope: (scope) {
-              _catalogScope = scope;
-              _show(_PhoneSurface.catalog);
-            },
+    ];
+    return ListView(
+      key: const PageStorageKey('phone-layers'),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Row(
+            children: [
+              for (final item in quickLayers)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    key: item.key,
+                    selected: item.selected,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    avatar: Icon(item.icon, size: 16),
+                    label: Text(item.label),
+                    onSelected: item.onSelected,
+                  ),
+                ),
+            ],
           ),
         ),
-      if (model.imageryAvailable) _ImageryCard(viewModel: model),
-    ],
-  );
+        if (model.activeOverlays.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Text(
+              'Active layers',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          for (final overlay in model.activeOverlays.reversed)
+            ListTile(
+              key: ValueKey('active-layer-${overlay.id}'),
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              leading: OverlayLegendSwatch.forOverlay(overlay, size: 18),
+              title: Text(overlay.service.title),
+              subtitle: OverlayStatusLine(overlay: overlay),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    key: ValueKey('hide-active-layer-${overlay.id}'),
+                    tooltip: 'Hide layer',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                    onPressed: () => model.toggleOverlay(overlay.service),
+                  ),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+              onTap: () {
+                _activeOverlay = overlay;
+                _show(_PhoneSurface.layerDetail);
+              },
+            ),
+          const Divider(height: 8),
+        ],
+        if (model.scanSources != null || model.loadEducation != null)
+          ViewDiscoveryPanel(
+            key: ObjectKey(model),
+            model: model,
+            zoomHere: () {
+              final camera = widget.mapController.camera;
+              widget.mapController.move(
+                camera.center,
+                math.max(10.0, camera.zoom),
+              );
+              _close();
+            },
+            showPlace: (point) {
+              widget.mapController.move(point, 14);
+              _close();
+            },
+          ),
+        if (model.coverageMessage case final message?)
+          _CoverageNotice(message: message),
+        _LayerSwitch(
+          key: const Key('address-layer-switch'),
+          icon: Icons.location_on_outlined,
+          title: 'Addresses',
+          subtitle: 'Address points',
+          value: model.addressesVisible,
+          onChanged: model.parcelsAvailable ? model.setAddressesVisible : null,
+        ),
+        _ParcelLayerSwitch(
+          viewModel: model,
+          mapController: widget.mapController,
+          title: 'Parcels',
+        ),
+        _LayerSwitch(
+          key: const Key('alpr-layer-switch'),
+          icon: Icons.videocam_outlined,
+          title: 'License-plate readers',
+          subtitle: 'Flock and other ALPRs',
+          value: model.alprCamerasVisible,
+          onChanged: model.alprCamerasAvailable
+              ? model.setAlprCamerasVisible
+              : null,
+        ),
+        _LayerSwitch(
+          key: const Key('boundary-layer-switch'),
+          icon: Icons.polyline_outlined,
+          title: 'County boundary',
+          subtitle: model.countyName,
+          value: model.boundaryVisible,
+          onChanged: model.setBoundaryVisible,
+        ),
+        ListTile(
+          key: const Key('open-layer-catalog'),
+          leading: const Icon(Icons.travel_explore),
+          title: const Text('Browse published layers'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            _catalogScope = null;
+            _show(_PhoneSurface.catalog);
+          },
+        ),
+        if (model.overlaysAvailable && model.portalGroups.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: JurisdictionStackStrip(
+              viewModel: model,
+              onSelectScope: (scope) {
+                _catalogScope = scope;
+                _show(_PhoneSurface.catalog);
+              },
+            ),
+          ),
+        if (model.imageryAvailable) _ImageryCard(viewModel: model),
+      ],
+    );
+  }
 }

@@ -118,11 +118,9 @@ final class SpotXrayService implements SpotXrayRepository {
           case _SpotJobKind.catalogue:
             await _enumeratePortal(scan!, job.portal);
           case _SpotJobKind.service:
-            scan!.checked++;
-            await _inspectService(scan, job);
+            await _inspectService(scan!, job);
           case _SpotJobKind.sublayer:
-            scan!.checked++;
-            await _inspectSublayer(scan, job);
+            await _inspectSublayer(scan!, job);
         }
       } on Object {
         scan!.failures++;
@@ -145,10 +143,14 @@ final class SpotXrayService implements SpotXrayRepository {
         final next = scan.takeNext(preferSpatial: preferSpatial);
         scan.portalVisits[next.portal.aliasKey] =
             (scan.portalVisits[next.portal.aliasKey] ?? 0) + 1;
-        if (next.kind == _SpotJobKind.catalogue) {
-          catalogueOpensThisPage++;
-        } else {
+        final isSpatialJob =
+            next.kind == _SpotJobKind.sublayer ||
+            (next.kind == _SpotJobKind.service &&
+                next.service?.type == 'MapServer');
+        if (isSpatialJob) {
           remainingSpatial--;
+        } else {
+          catalogueOpensThisPage++;
         }
         remainingVisits--;
         batch.add(next);
@@ -181,9 +183,7 @@ final class SpotXrayService implements SpotXrayRepository {
       failedRequests: scan.failures,
       hasMore: hasMore,
       countyName: scan.countyName,
-      message: status == SpotXrayStatus.unavailable
-          ? 'No public sources could be reached for this spot.'
-          : null,
+      message: null,
     );
   }
 
@@ -325,6 +325,7 @@ final class SpotXrayService implements SpotXrayRepository {
     if (rawResults is! List<Object?>) {
       throw const FormatException('Missing identify results list');
     }
+    scan.checked++;
     final grouped = <int, List<Map<String, Object?>>>{};
     for (final row in rawResults.whereType<Map<String, Object?>>()) {
       final layerId = arcGisNullableInt(row['layerId']);
@@ -401,6 +402,7 @@ final class SpotXrayService implements SpotXrayRepository {
     if (json['features'] is! List<Object?>) {
       throw const FormatException('Missing query features list');
     }
+    scan.checked++;
     final features = arcGisFeatures(json);
     if (features.isEmpty) return;
 

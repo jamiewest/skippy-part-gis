@@ -15,6 +15,7 @@ import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/app/theme.dart';
 import 'package:riverside_atlas/data/services/arcgis_image_tile_provider.dart';
+import 'package:riverside_atlas/data/services/place_search_service.dart';
 import 'package:riverside_atlas/domain/models/address.dart';
 import 'package:riverside_atlas/domain/models/alpr_camera.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
@@ -25,6 +26,7 @@ import 'package:riverside_atlas/domain/models/map_place_suggestion.dart';
 import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
+import 'package:riverside_atlas/domain/models/spot_xray.dart';
 import 'package:riverside_atlas/ui/features/map/property_clipboard_text.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
@@ -877,14 +879,20 @@ class _ControlPaneState extends State<_ControlPane> {
               controller: widget.searchController,
               focusNode: widget.searchFocus,
               viewModel: viewModel,
-              onSubmitted: (_) {
-                if (viewModel.searchResults case [final first, ...]) {
-                  setState(() => _editingSearch = false);
-                  widget.onAddressSelected(first);
-                } else if (viewModel.placeResults case [final place, ...]) {
-                  setState(() => _editingSearch = false);
-                  widget.onPlaceSelected(place);
-                }
+              onSubmitted: (query) {
+                _submitTopSearchResult(
+                  query: query,
+                  places: viewModel.placeResults,
+                  addresses: viewModel.searchResults,
+                  onAddressSelected: (address) {
+                    setState(() => _editingSearch = false);
+                    widget.onAddressSelected(address);
+                  },
+                  onPlaceSelected: (place) {
+                    setState(() => _editingSearch = false);
+                    widget.onPlaceSelected(place);
+                  },
+                );
               },
               onEdited: () => setState(() {
                 _editingSearch = true;
@@ -1201,6 +1209,7 @@ class _PaneBody extends StatelessWidget {
         );
       }
       return _SearchResults(
+        query: searchQuery,
         results: viewModel.searchResults,
         places: viewModel.placeResults,
         stateCode: viewModel.stateCode,
@@ -1249,15 +1258,49 @@ class _PaneBody extends StatelessWidget {
   }
 }
 
+bool _placesFirstForQuery(
+  String query, {
+  required List<MapPlaceSuggestion> places,
+  required List<Address> addresses,
+}) {
+  if (places.isEmpty) return false;
+  if (addresses.isEmpty) return true;
+  return !looksLikeStreetAddressQuery(query);
+}
+
+bool _submitTopSearchResult({
+  required String query,
+  required List<MapPlaceSuggestion> places,
+  required List<Address> addresses,
+  required ValueChanged<Address> onAddressSelected,
+  required ValueChanged<MapPlaceSuggestion> onPlaceSelected,
+}) {
+  if (_placesFirstForQuery(query, places: places, addresses: addresses)) {
+    onPlaceSelected(places.first);
+    return true;
+  }
+  if (addresses.isNotEmpty) {
+    onAddressSelected(addresses.first);
+    return true;
+  }
+  if (places.isNotEmpty) {
+    onPlaceSelected(places.first);
+    return true;
+  }
+  return false;
+}
+
 class _SearchResults extends StatelessWidget {
   const _SearchResults({
     required this.results,
     required this.onSelected,
     required this.stateCode,
+    this.query = '',
     this.places = const [],
     this.onPlaceSelected,
   });
 
+  final String query;
   final String stateCode;
   final List<Address> results;
   final ValueChanged<Address> onSelected;
@@ -1289,45 +1332,55 @@ class _SearchResults extends StatelessWidget {
         ],
       );
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-          child: Text(
-            'PLACES & COUNTIES',
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              letterSpacing: 0.7,
-            ),
+    final placesSection = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+        child: Text(
+          'PLACES & COUNTIES',
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            letterSpacing: 0.7,
           ),
         ),
-        for (final place in places)
-          Material(
-            type: MaterialType.transparency,
-            child: ListTile(
-              key: Key('place-result-${place.id}'),
-              leading: CircleAvatar(child: Icon(_placeIcon(place.kind))),
-              title: Text(place.title),
-              subtitle: Text(place.subtitle),
-              trailing: const Icon(Icons.arrow_outward),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              onTap: onPlaceSelected == null ? null : () => onPlaceSelected!(place),
+      ),
+      for (final place in places)
+        Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            key: Key('place-result-${place.id}'),
+            leading: CircleAvatar(child: Icon(_placeIcon(place.kind))),
+            title: Text(place.title),
+            subtitle: Text(place.subtitle),
+            trailing: const Icon(Icons.arrow_outward),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
             ),
+            onTap: onPlaceSelected == null ? null : () => onPlaceSelected!(place),
           ),
-        if (results.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-            child: Text(
-              '${results.length} matching ${results.length == 1 ? 'address' : 'addresses'}',
-              style: theme.textTheme.labelLarge,
-            ),
+        ),
+    ];
+    final addressesSection = <Widget>[
+      if (results.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          child: Text(
+            '${results.length} matching ${results.length == 1 ? 'address' : 'addresses'}',
+            style: theme.textTheme.labelLarge,
           ),
-          for (final address in results) _addressTile(address),
-        ],
+        ),
+        for (final address in results) _addressTile(address),
       ],
+    ];
+    final placesFirst = _placesFirstForQuery(
+      query,
+      places: places,
+      addresses: results,
+    );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
+      children: placesFirst
+          ? [...placesSection, ...addressesSection]
+          : [...addressesSection, ...placesSection],
     );
   }
 
@@ -1825,6 +1878,18 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
+void _toggleParcelLayer(
+  GisMapViewModel viewModel,
+  MapController mapController,
+  bool enabled,
+) {
+  final camera = mapController.camera;
+  if (enabled && camera.zoom < parcelMinimumZoom) {
+    mapController.move(camera.center, parcelMinimumZoom);
+  }
+  viewModel.setParcelsVisible(enabled);
+}
+
 class _ParcelLayerSwitch extends StatelessWidget {
   const _ParcelLayerSwitch({
     required this.viewModel,
@@ -1850,13 +1915,7 @@ class _ParcelLayerSwitch extends StatelessWidget {
           : 'From $source',
       value: viewModel.parcelsVisible,
       onChanged: viewModel.parcelsAvailable
-          ? (enabled) {
-              final camera = mapController.camera;
-              if (enabled && camera.zoom < parcelMinimumZoom) {
-                mapController.move(camera.center, parcelMinimumZoom);
-              }
-              viewModel.setParcelsVisible(enabled);
-            }
+          ? (enabled) => _toggleParcelLayer(viewModel, mapController, enabled)
           : null,
     );
   }

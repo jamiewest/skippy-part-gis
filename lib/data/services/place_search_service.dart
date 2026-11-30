@@ -11,6 +11,41 @@ import 'package:riverside_atlas/domain/models/map_place_suggestion.dart';
 import 'package:riverside_atlas/domain/models/us_place.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 
+final _coordinatePairPattern = RegExp(
+  r'^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$',
+);
+
+final _streetSuffixPattern = RegExp(
+  r'\s+(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|court|pl|place|way|cir|circle|pkwy|parkway|ter|terrace|hwy|highway|trl|trail)\.?$',
+  caseSensitive: false,
+);
+
+/// Returns whether [rawQuery] looks like a street address rather than a city,
+/// county, state, or WGS84 coordinate pair.
+bool looksLikeStreetAddressQuery(String rawQuery) {
+  final trimmed = rawQuery.trim();
+  if (trimmed.isEmpty) return false;
+  if (_coordinatePairPattern.hasMatch(trimmed)) {
+    final match = _coordinatePairPattern.firstMatch(trimmed)!;
+    final lat = double.tryParse(match[1]!);
+    final lon = double.tryParse(match[2]!);
+    if (lat != null &&
+        lon != null &&
+        lat.isFinite &&
+        lon.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lon >= -180 &&
+        lon <= 180) {
+      return false;
+    }
+  }
+  if (RegExp(r'^\d').hasMatch(trimmed)) {
+    return true;
+  }
+  return !trimmed.contains(',') && _streetSuffixPattern.hasMatch(trimmed);
+}
+
 /// Searches compiled US states, 3,235 counties, registered city catalogues,
 /// and WGS84 lat/lon coordinate pairs without making network calls.
 List<MapPlaceSuggestion> searchLocalPlaces(
@@ -24,9 +59,7 @@ List<MapPlaceSuggestion> searchLocalPlaces(
   }
 
   // Coordinate pair search: "33.98, -117.37" or "38.627, -90.199".
-  final coordMatch = RegExp(
-    r'^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$',
-  ).firstMatch(trimmed);
+  final coordMatch = _coordinatePairPattern.firstMatch(trimmed);
   if (coordMatch != null) {
     final lat = double.tryParse(coordMatch[1]!);
     final lon = double.tryParse(coordMatch[2]!);

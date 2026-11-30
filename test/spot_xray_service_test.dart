@@ -262,9 +262,41 @@ void main() {
       );
 
       check(report.hits).isEmpty();
-      check(report.sourcesChecked).equals(2);
+      check(report.sourcesChecked).equals(1);
       check(report.failedRequests).equals(1);
       check(report.status).equals(SpotXrayStatus.ready);
+    });
+
+    test('marks single HTTP 503 layer as unavailable with 0 checked', () async {
+      final client = MockClient((request) async {
+        final url = request.url.toString();
+        if (url == '${_cityPortal.root}?f=json') {
+          return http.Response(
+            jsonEncode({
+              'services': [
+                {'name': 'Zoning', 'type': 'MapServer'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (url.contains('Zoning/MapServer/identify')) {
+          return http.Response('Service Unavailable', 503);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final service = SpotXrayService(client, pageSize: 8);
+      final report = await service.inspectSpot(
+        point: _point,
+        portals: const [_cityPortal],
+      );
+
+      check(report.hits).isEmpty();
+      check(report.sourcesChecked).equals(0);
+      check(report.failedRequests).equals(1);
+      check(report.status).equals(SpotXrayStatus.unavailable);
+      check(report.toAssistantJson()['sourcesChecked']).equals(0);
     });
   });
 

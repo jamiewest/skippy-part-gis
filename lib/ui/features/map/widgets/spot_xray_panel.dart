@@ -123,31 +123,47 @@ class _SpotXrayPanelState extends State<SpotXrayPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  isLoading
-                      ? (hits.isEmpty
-                            ? 'Checking public layers at this point\u2026'
-                            : 'Checking more public sources\u2026 '
-                                  '(${hits.length} matching so far)')
-                      : 'Checked ${report.sourcesChecked} '
-                            '${report.sourcesChecked == 1 ? 'layer' : 'layers'}'
-                            ' \u00b7 ${hits.length} '
-                            '${hits.length == 1 ? 'match' : 'matches'}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                if (report.failedRequests > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '${report.failedRequests} '
-                      '${report.failedRequests == 1 ? 'request' : 'requests'} failed',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.error,
-                      ),
+                if (isLoading)
+                  Text(
+                    hits.isEmpty
+                        ? 'Checking public layers at this point\u2026'
+                        : 'Checking more public sources\u2026 '
+                              '(${hits.length} matching so far)',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                else if (report.sourcesChecked == 0 && report.failedRequests > 0)
+                  Text(
+                    report.failedRequests == 1
+                        ? 'Couldn\u2019t check 1 layer'
+                        : 'Couldn\u2019t check ${report.failedRequests} layers',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  )
+                else ...[
+                  Text(
+                    'Checked ${report.sourcesChecked} '
+                    '${report.sourcesChecked == 1 ? 'layer' : 'layers'}'
+                    ' \u00b7 ${hits.length} '
+                    '${hits.length == 1 ? 'match' : 'matches'}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
+                  if (report.failedRequests > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '${report.failedRequests} '
+                        '${report.failedRequests == 1 ? 'request' : 'requests'} failed',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.error,
+                        ),
+                      ),
+                    ),
+                ],
                 if (report.message case final message?)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -207,9 +223,14 @@ class _SpotXrayPanelState extends State<SpotXrayPanel> {
                       child: Text(
                         isLoading
                             ? 'Inspecting public services\u2026'
-                            : report.failedRequests > 0 &&
-                                  report.sourcesChecked == 0
-                            ? 'Sources could not be reached here.'
+                            : report.sourcesChecked == 0 &&
+                                  report.failedRequests > 0
+                            ? (report.failedRequests == 1
+                                  ? 'Couldn\u2019t check this layer.'
+                                  : 'Couldn\u2019t check these layers.')
+                            : report.sourcesChecked == 0
+                            ? (report.message ??
+                                  'No public layers were available to check here.')
                             : 'No checked layers have records at this spot.',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodyMedium?.copyWith(

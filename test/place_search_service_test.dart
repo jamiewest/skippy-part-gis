@@ -51,6 +51,14 @@ void main() {
       check(searchLocalPlaces('1200 Market St')).isEmpty();
       check(searchLocalPlaces('no street')).isEmpty();
     });
+
+    test('detects street address queries without confusing state codes or coordinates', () {
+      check(looksLikeStreetAddressQuery('Market St')).isTrue();
+      check(looksLikeStreetAddressQuery('120 Texas St')).isTrue();
+      check(looksLikeStreetAddressQuery('Texas')).isFalse();
+      check(looksLikeStreetAddressQuery('West Hartford CT')).isFalse();
+      check(looksLikeStreetAddressQuery('38.627, -90.199')).isFalse();
+    });
   });
 
   group('TigerwebPlaceSearchService', () {
