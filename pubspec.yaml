@@ -51,11 +51,10 @@ dependencies:
   webview_flutter: ^4.14.1
 
   # Hosting, DI, logging, configuration, and the AI abstractions the map
-  # assistant is built on. `agents` supplies the agent/tool runtime and
-  # `extensions` the host pipeline everything is registered in; the two
-  # Flutter packages layer widget integration on top.
+  # assistant is built on. `agents` supplies the agent/tool runtime,
+  # `extensions` the host pipeline everything is registered in, and
+  # `extensions_flutter` the Flutter host/runApp integration.
   agents: ^2.0.0
-  agents_flutter: ^0.8.0
   # Named directly because the assistant builds its own Anthropic client to
   # hand it the container's HTTP client; `agents` adapts that client into a
   # ChatClient but does not construct one.
