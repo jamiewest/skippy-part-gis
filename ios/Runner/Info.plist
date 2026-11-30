@@ -4,6 +4,10 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictate a question for the map assistant using on-device speech recognition.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe spoken questions for the map assistant using on-device speech recognition.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
