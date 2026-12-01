@@ -33,6 +33,7 @@ import 'package:riverside_atlas/domain/models/overlay_symbology.dart';
 import 'package:riverside_atlas/domain/models/parcel.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/spot_xray.dart';
+import 'package:riverside_atlas/domain/models/viewport_hierarchy.dart';
 import 'package:riverside_atlas/ui/features/map/property_clipboard_text.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
@@ -42,6 +43,7 @@ import 'package:riverside_atlas/ui/features/map/view_models/map_assistant.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/area_select_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/assistant_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/county_menu_button.dart';
+import 'package:riverside_atlas/ui/features/map/widgets/geography_breadcrumb_bar.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/layer_catalog_sheet.dart';
 
 import 'package:riverside_atlas/ui/features/map/widgets/workspace_layout.dart';
@@ -81,6 +83,7 @@ class GisMapScreen extends StatefulWidget {
     this.countySelection,
     this.initialCenter = _defaultCenter,
     this.initialBounds,
+    this.cameraFitGeneration = 0,
     this.enableBaseMap = true,
     this.onOpenWebSearch,
     this.assistant,
@@ -112,6 +115,9 @@ class GisMapScreen extends StatefulWidget {
   /// mountain range. Framing the extent shows the whole county either way.
   final GeoBounds? initialBounds;
 
+  /// Incrementing this refits the camera to [initialBounds] on county switch.
+  final int cameraFitGeneration;
+
   /// Whether remote raster tiles should be rendered.
   final bool enableBaseMap;
 
@@ -142,38 +148,98 @@ class _GisMapScreenState extends State<GisMapScreen> {
   MapAssistant get _chatAssistant =>
       widget.assistant ?? (_resolvedAssistant ??= widget.assistantFactory!());
   final AssistantComposer _composer = AssistantComposer();
-  CountyOption? _viewportCounty;
+  final GlobalKey<_CompactWorkspaceState> _compactKey =
+      GlobalKey<_CompactWorkspaceState>();
+  ViewportHierarchy? _hierarchy;
+  GeoBounds? _lastCameraBounds;
+  double? _lastCameraZoom;
+  LatLng? _lastCameraCenter;
+  Timer? _autoSwitchTimer;
   late final AppPreferencesController _preferences =
       widget.preferences ?? AppPreferencesController();
   bool get _ownsPreferences => widget.preferences == null;
   bool _settingsOpen = false;
 
-  /// Tracks which county the map is over so the workspace can offer a switch.
-  ///
-  /// The map reports its centre on every frame of a pan, so this only rebuilds
-  /// when the answer actually changes.
-  void _handleCenterChanged(LatLng center) {
-    final selection = widget.countySelection;
-    if (selection == null) {
-      return;
+  void _onViewModelChanged() {
+    final bounds = _lastCameraBounds;
+    final zoom = _lastCameraZoom;
+    final center = _lastCameraCenter;
+    if (bounds == null || zoom == null || center == null) return;
+    _recomputeHierarchy(bounds, zoom, center, scheduleAutoSwitch: false);
+  }
+
+  /// Tracks the viewport's `Country › State › County › City` hierarchy and
+  /// auto-switches county in-place when zoom isolates a single jurisdiction.
+  void _handleViewportChanged(GeoBounds bounds, double zoom, LatLng center) {
+    _lastCameraBounds = bounds;
+    _lastCameraZoom = zoom;
+    _lastCameraCenter = center;
+    _recomputeHierarchy(bounds, zoom, center, scheduleAutoSwitch: true);
+  }
+
+  void _recomputeHierarchy(
+    GeoBounds bounds,
+    double zoom,
+    LatLng center, {
+    required bool scheduleAutoSwitch,
+  }) {
+    final next = resolveViewportHierarchy(
+      bounds: bounds,
+      zoom: zoom,
+      center: center,
+      countySelection: widget.countySelection,
+      activeBoundary: widget.viewModel.boundary,
+      activeCountyExtent: widget.viewModel.countyExtent,
+      visibleCities: widget.viewModel.visibleCities,
+      focusedCityName: widget.viewModel.focusedCityName,
+    );
+    final autoTargetChanged =
+        next.autoSwitchCounty?.id != _hierarchy?.autoSwitchCounty?.id;
+    if (scheduleAutoSwitch || autoTargetChanged) {
+      _autoSwitchTimer?.cancel();
+      final target = next.autoSwitchCounty;
+      final onAutoSelect = widget.countySelection?.onAutoSelect;
+      if (target != null &&
+          onAutoSelect != null &&
+          widget.viewModel.mode == DataMode.live &&
+          !widget.viewModel.snapshotStatus.isImporting &&
+          widget.viewModel.areaSelection == null) {
+        _autoSwitchTimer = Timer(const Duration(milliseconds: 350), () {
+          if (!mounted) return;
+          if (widget.viewModel.mode != DataMode.live ||
+              widget.viewModel.snapshotStatus.isImporting ||
+              widget.viewModel.areaSelection != null) {
+            return;
+          }
+          if (_hierarchy?.autoSwitchCounty?.id == target.id &&
+              widget.countySelection?.activeId != target.id) {
+            onAutoSelect(target);
+          }
+        });
+      }
     }
-    // County rectangles overlap. Prefer the selected county's published
-    // polygon and suppress suggestions at regional and national scales.
-    final activeBoundary = widget.viewModel.boundary;
-    final localView = _mapController.camera.zoom >= 9;
-    final withinActive =
-        (activeBoundary?.contains(center) ??
-        widget.viewModel.countyExtent.contains(center));
-    final over = localView && !withinActive ? selection.countyAt(center) : null;
-    final offer = over == null || over.id == selection.activeId ? null : over;
-    if (offer?.id == _viewportCounty?.id) {
+    if (next == _hierarchy) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        setState(() => _viewportCounty = offer);
+        setState(() => _hierarchy = next);
       }
     });
+  }
+
+  void _selectHierarchyCrumb(HierarchyCrumb crumb) {
+    if (crumb.level == MapZoomScope.city && crumb.city != null) {
+      widget.viewModel.setFocusedCity(crumb.city!.name);
+    } else if (crumb.level.index <= MapZoomScope.county.index) {
+      widget.viewModel.setFocusedCity(null);
+    }
+    _fitMapBounds(_mapController, crumb.bounds);
+  }
+
+  void _selectCityFocus(CityFocusOption city) {
+    widget.viewModel.setFocusedCity(city.name);
+    _fitMapBounds(_mapController, city.bounds);
   }
 
   @override
@@ -183,11 +249,63 @@ class _GisMapScreenState extends State<GisMapScreen> {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
       atlasAppMenuChannel.setMethodCallHandler(_handleAppMenuCall);
     }
+    widget.viewModel.addListener(_onViewModelChanged);
     widget.viewModel.initialize();
   }
 
   @override
+  void didUpdateWidget(GisMapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.viewModel, widget.viewModel)) {
+      oldWidget.viewModel.removeListener(_onViewModelChanged);
+      widget.viewModel.addListener(_onViewModelChanged);
+      _autoSwitchTimer?.cancel();
+      widget.viewModel.initialize();
+      if (widget.cameraFitGeneration != oldWidget.cameraFitGeneration) {
+        _hierarchy = null;
+        final bounds = widget.initialBounds;
+        if (bounds != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _fitMapBounds(_mapController, bounds);
+          });
+        }
+      } else {
+        if (oldWidget.viewModel.parcelsVisible &&
+            widget.viewModel.parcelsAvailable) {
+          widget.viewModel.setParcelsVisible(true);
+        }
+        if (oldWidget.viewModel.addressesVisible) {
+          widget.viewModel.setAddressesVisible(true);
+        }
+        if (oldWidget.viewModel.alprCamerasVisible) {
+          widget.viewModel.setAlprCamerasVisible(true);
+        }
+        final bounds = _lastCameraBounds;
+        final zoom = _lastCameraZoom;
+        final center = _lastCameraCenter;
+        if (widget.countySelection != null &&
+            bounds != null &&
+            zoom != null &&
+            center != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || widget.viewModel.disposed) return;
+            widget.viewModel.updateViewport(bounds, zoom);
+            _recomputeHierarchy(
+              bounds,
+              zoom,
+              center,
+              scheduleAutoSwitch: false,
+            );
+          });
+        }
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    _autoSwitchTimer?.cancel();
+    widget.viewModel.removeListener(_onViewModelChanged);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
       atlasAppMenuChannel.setMethodCallHandler(null);
     }
@@ -225,11 +343,18 @@ class _GisMapScreenState extends State<GisMapScreen> {
   void _openAssistantFromSettings() {
     if (!mounted || !_hasAssistant) return;
     if (WorkspaceLayout.compactOf(context)) {
-      unawaited(_openPhoneAssistant());
+      _compactKey.currentState?._openAssistant();
     } else {
       setState(() => _assistantOpen = true);
     }
   }
+
+  String _assistantContextLabel() =>
+      widget.viewModel.selectedAddress?.fullAddress ??
+      widget.viewModel.selectedParcel?.situsAddress ??
+      (widget.viewModel.areaSelection != null
+          ? '${widget.viewModel.countyName} · Drawn area'
+          : '${widget.viewModel.countyName} · Map view');
 
   Future<void> _openAbout() {
     return showAtlasAboutPage(context);
@@ -272,7 +397,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
     );
   }
 
-  Future<void> _openPhoneAssistant() async {
+  Future<void> _openPhoneAssistantHistory() async {
     if (!_hasAssistant) return;
     final assistant = _chatAssistant;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -285,14 +410,9 @@ class _GisMapScreenState extends State<GisMapScreen> {
               listenable: widget.viewModel,
               builder: (context, _) => AssistantPanel(
                 assistant: assistant,
-                composer: _composer,
                 compact: true,
-                contextLabel:
-                    widget.viewModel.selectedAddress?.fullAddress ??
-                    widget.viewModel.selectedParcel?.situsAddress ??
-                    (widget.viewModel.areaSelection != null
-                        ? '${widget.viewModel.countyName} · Drawn area'
-                        : '${widget.viewModel.countyName} · Map view'),
+                headerTitle: 'Conversation history',
+                contextLabel: _assistantContextLabel(),
                 onClose: () => Navigator.of(context).pop(),
               ),
             ),
@@ -334,8 +454,10 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     countySelection: widget.countySelection,
                     initialCenter: widget.initialCenter,
                     initialBounds: widget.initialBounds,
-                    viewportCounty: _viewportCounty,
-                    onCenterChanged: _handleCenterChanged,
+                    hierarchy: _hierarchy,
+                    onViewportChanged: _handleViewportChanged,
+                    onSelectCrumb: _selectHierarchyCrumb,
+                    onSelectCity: _selectCityFocus,
                     mapController: _mapController,
                     searchController: _searchController,
                     searchFocus: _searchFocus,
@@ -354,8 +476,10 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     countySelection: widget.countySelection,
                     initialCenter: widget.initialCenter,
                     initialBounds: widget.initialBounds,
-                    viewportCounty: _viewportCounty,
-                    onCenterChanged: _handleCenterChanged,
+                    hierarchy: _hierarchy,
+                    onViewportChanged: _handleViewportChanged,
+                    onSelectCrumb: _selectHierarchyCrumb,
+                    onSelectCity: _selectCityFocus,
                     mapController: _mapController,
                     searchController: _searchController,
                     searchFocus: _searchFocus,
@@ -368,17 +492,24 @@ class _GisMapScreenState extends State<GisMapScreen> {
                 // A narrow workspace on a large screen is one sharing the
                 // screen with docked chat, which is already open.
                 return _CompactWorkspace(
-                  onAssistant: !_hasAssistant || !phone
+                  key: _compactKey,
+                  resolveAssistant: !_hasAssistant || !phone
                       ? null
-                      : _openPhoneAssistant,
+                      : () => _chatAssistant,
+                  composer: _composer,
+                  onOpenAssistantHistory: !_hasAssistant || !phone
+                      ? null
+                      : _openPhoneAssistantHistory,
                   onOpenSettings: _openSettings,
                   onOpenAbout: _openAbout,
                   viewModel: widget.viewModel,
                   countySelection: widget.countySelection,
                   initialCenter: widget.initialCenter,
                   initialBounds: widget.initialBounds,
-                  viewportCounty: _viewportCounty,
-                  onCenterChanged: _handleCenterChanged,
+                  hierarchy: _hierarchy,
+                  onViewportChanged: _handleViewportChanged,
+                  onSelectCrumb: _selectHierarchyCrumb,
+                  onSelectCity: _selectCityFocus,
                   mapController: _mapController,
                   searchController: _searchController,
                   searchFocus: _searchFocus,
@@ -481,8 +612,10 @@ class _DesktopWorkspace extends StatelessWidget {
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
-    required this.viewportCounty,
-    required this.onCenterChanged,
+    required this.hierarchy,
+    required this.onViewportChanged,
+    required this.onSelectCrumb,
+    required this.onSelectCity,
     required this.mapController,
     required this.searchController,
     required this.searchFocus,
@@ -498,8 +631,11 @@ class _DesktopWorkspace extends StatelessWidget {
   final CountySelection? countySelection;
   final LatLng initialCenter;
   final GeoBounds? initialBounds;
-  final CountyOption? viewportCounty;
-  final ValueChanged<LatLng> onCenterChanged;
+  final ViewportHierarchy? hierarchy;
+  final void Function(GeoBounds bounds, double zoom, LatLng center)
+  onViewportChanged;
+  final ValueChanged<HierarchyCrumb> onSelectCrumb;
+  final ValueChanged<CityFocusOption> onSelectCity;
   final MapController mapController;
   final TextEditingController searchController;
   final FocusNode searchFocus;
@@ -544,8 +680,10 @@ class _DesktopWorkspace extends StatelessWidget {
                     initialCenter: initialCenter,
                     initialBounds: initialBounds,
                     countySelection: countySelection,
-                    viewportCounty: viewportCounty,
-                    onCenterChanged: onCenterChanged,
+                    hierarchy: hierarchy,
+                    onViewportChanged: onViewportChanged,
+                    onSelectCrumb: onSelectCrumb,
+                    onSelectCity: onSelectCity,
                     enableBaseMap: enableBaseMap,
                   ),
                 ),
@@ -570,8 +708,10 @@ class _TabletWorkspace extends StatelessWidget {
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
-    required this.viewportCounty,
-    required this.onCenterChanged,
+    required this.hierarchy,
+    required this.onViewportChanged,
+    required this.onSelectCrumb,
+    required this.onSelectCity,
     required this.mapController,
     required this.searchController,
     required this.searchFocus,
@@ -587,8 +727,11 @@ class _TabletWorkspace extends StatelessWidget {
   final CountySelection? countySelection;
   final LatLng initialCenter;
   final GeoBounds? initialBounds;
-  final CountyOption? viewportCounty;
-  final ValueChanged<LatLng> onCenterChanged;
+  final ViewportHierarchy? hierarchy;
+  final void Function(GeoBounds bounds, double zoom, LatLng center)
+  onViewportChanged;
+  final ValueChanged<HierarchyCrumb> onSelectCrumb;
+  final ValueChanged<CityFocusOption> onSelectCity;
   final MapController mapController;
   final TextEditingController searchController;
   final FocusNode searchFocus;
@@ -640,8 +783,10 @@ class _TabletWorkspace extends StatelessWidget {
                     initialCenter: initialCenter,
                     initialBounds: initialBounds,
                     countySelection: countySelection,
-                    viewportCounty: viewportCounty,
-                    onCenterChanged: onCenterChanged,
+                    hierarchy: hierarchy,
+                    onViewportChanged: onViewportChanged,
+                    onSelectCrumb: onSelectCrumb,
+                    onSelectCity: onSelectCity,
                     enableBaseMap: enableBaseMap,
                   ),
                 ),
@@ -2661,8 +2806,10 @@ class _MapSurface extends StatelessWidget {
     required this.initialCenter,
     required this.initialBounds,
     required this.countySelection,
-    required this.viewportCounty,
-    required this.onCenterChanged,
+    required this.hierarchy,
+    required this.onViewportChanged,
+    required this.onSelectCrumb,
+    required this.onSelectCity,
     required this.enableBaseMap,
     this.compact = false,
     this.onDrawn,
@@ -2687,11 +2834,18 @@ class _MapSurface extends StatelessWidget {
   /// Counties the workspace can switch between, when it can switch at all.
   final CountySelection? countySelection;
 
-  /// The county the map has been panned over, when it is not the active one.
-  final CountyOption? viewportCounty;
+  /// Resolved administrative hierarchy and switchable jurisdictions.
+  final ViewportHierarchy? hierarchy;
 
-  /// Reports the map centre so the workspace can offer a county switch.
-  final ValueChanged<LatLng> onCenterChanged;
+  /// Reports the viewport bounds, zoom, and center so hierarchy & sources update.
+  final void Function(GeoBounds bounds, double zoom, LatLng center)
+  onViewportChanged;
+
+  /// Frames the selected hierarchy breadcrumb.
+  final ValueChanged<HierarchyCrumb> onSelectCrumb;
+
+  /// Focuses a city when multiple municipalities overlap the viewport.
+  final ValueChanged<CityFocusOption> onSelectCity;
 
   final bool enableBaseMap;
 
@@ -3049,7 +3203,9 @@ class _MapSurface extends StatelessWidget {
             ),
           ),
         if (!compact ||
-            (overlayPadding.bottom < MediaQuery.sizeOf(context).height * .7 &&
+            (MediaQuery.sizeOf(context).height - overlayPadding.vertical >= 96 &&
+                overlayPadding.bottom <
+                    MediaQuery.sizeOf(context).height * .7 &&
                 !viewModel.areaSelectMode &&
                 draftArea == null))
           Positioned(
@@ -3058,18 +3214,54 @@ class _MapSurface extends StatelessWidget {
                 ? overlayPadding.right + _compactButtonsGutter
                 : null,
             top: overlayPadding.top + 16,
-            bottom: overlayPadding.bottom + 12,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (viewportCounty case final county?
-                    when countySelection != null &&
-                        !viewModel.snapshotStatus.isImporting) ...[
-                  CountySwitchChip(
-                    county: county,
-                    onPressed: () => countySelection!.onSelected(county),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight:
+                    (MediaQuery.sizeOf(context).height -
+                            overlayPadding.vertical -
+                            28)
+                        .clamp(0.0, double.infinity)
+                        .toDouble(),
+              ),
+              child: SingleChildScrollView(
+                physics: const NeverScrollableScrollPhysics(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                if (hierarchy case final activeHierarchy?) ...[
+                  GeographyBreadcrumbBar(
+                    hierarchy: activeHierarchy,
+                    onSelectCrumb: onSelectCrumb,
                   ),
+                  if ((activeHierarchy.switchableCounties.isNotEmpty &&
+                          countySelection != null &&
+                          !viewModel.snapshotStatus.isImporting) ||
+                      activeHierarchy.switchableCities.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (countySelection != null &&
+                            !viewModel.snapshotStatus.isImporting)
+                          for (final county
+                              in activeHierarchy.switchableCounties)
+                            CountySwitchChip(
+                              county: county,
+                              onPressed: () =>
+                                  (countySelection!.onAutoSelect ??
+                                          countySelection!.onSelected)
+                                      .call(county),
+                            ),
+                        for (final city in activeHierarchy.switchableCities)
+                          CitySwitchChip(
+                            city: city,
+                            onPressed: () => onSelectCity(city),
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 8),
                 ],
                 if (viewModel.isLoadingMap)
@@ -3121,12 +3313,14 @@ class _MapSurface extends StatelessWidget {
                     label: 'Click any spot on the map to inspect its layers',
                   ),
                 ],
-                if (onOpenAreaResults case final openResults?)
-                  if (viewModel.areaSelection case final area?) ...[
-                    const SizedBox(height: 8),
-                    _AreaResultsPill(selection: area, onPressed: openResults),
-                  ],
-              ],
+                  if (onOpenAreaResults case final openResults?)
+                    if (viewModel.areaSelection case final area?) ...[
+                      const SizedBox(height: 8),
+                      _AreaResultsPill(selection: area, onPressed: openResults),
+                    ],
+                ],
+                ),
+              ),
             ),
           ),
         if (viewModel.routing case final routing? when !compact)
@@ -3209,17 +3403,15 @@ class _MapSurface extends StatelessWidget {
   }
 
   void _sendViewport(MapCamera camera) {
-    onCenterChanged(camera.center);
-    final bounds = camera.visibleBounds;
-    viewModel.updateViewport(
-      GeoBounds(
-        west: bounds.west,
-        south: bounds.south,
-        east: bounds.east,
-        north: bounds.north,
-      ),
-      camera.zoom,
+    final visible = camera.visibleBounds;
+    final bounds = GeoBounds(
+      west: visible.west,
+      south: visible.south,
+      east: visible.east,
+      north: visible.north,
     );
+    onViewportChanged(bounds, camera.zoom, camera.center);
+    viewModel.updateViewport(bounds, camera.zoom);
   }
 
   void _fitBoundary(RegionBoundary? boundary) {

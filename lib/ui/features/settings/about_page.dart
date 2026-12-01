@@ -75,7 +75,7 @@ class AboutPage extends StatelessWidget {
                 '• Parcel owner fields are read locally only from explicitly '
                 'labelled public GIS sources, never cached in offline '
                 'snapshots, and excluded from AI context.\n\n'
-                '• Live map, routing, Census, and ArcGIS queries connect '
+                '• Live map, ${atlasEnableRouting ? 'routing, ' : ''}Census, and ArcGIS queries connect '
                 'directly from your device to public agencies and '
                 'open geospatial services.\n\n'
                 '• Optional AI chat remains closed until opened, requests '
@@ -262,9 +262,12 @@ class AboutPage extends StatelessWidget {
                 key: const Key('about-osm-attribution'),
                 leading: const Icon(Icons.public_outlined),
                 title: const Text('OpenStreetMap'),
-                subtitle: const Text(
-                  'Optional ALPR overlay, geocoding & routing • '
-                  '© OpenStreetMap contributors (ODbL)',
+                subtitle: Text(
+                  atlasEnableRouting
+                      ? 'Optional ALPR overlay, geocoding & routing • '
+                            '© OpenStreetMap contributors (ODbL)'
+                      : 'Optional ALPR overlay • '
+                            '© OpenStreetMap contributors (ODbL)',
                 ),
                 trailing: const Icon(Icons.open_in_new, size: 18),
                 onTap: () => _openExternal(
@@ -299,14 +302,15 @@ class AboutPage extends StatelessWidget {
                   'NOAA, and USDA)',
                 ),
               ),
-              const ListTile(
-                leading: Icon(Icons.route_outlined),
-                title: Text('Photon & Valhalla'),
-                subtitle: Text(
-                  'Optional place geocoding and route calculation • '
-                  '© OpenStreetMap contributors (ODbL)',
+              if (atlasEnableRouting)
+                const ListTile(
+                  leading: Icon(Icons.route_outlined),
+                  title: Text('Photon & Valhalla'),
+                  subtitle: Text(
+                    'Optional place geocoding and route calculation • '
+                    '© OpenStreetMap contributors (ODbL)',
+                  ),
                 ),
-              ),
             ],
           ),
         ),

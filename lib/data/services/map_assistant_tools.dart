@@ -43,10 +43,11 @@ List<AITool> buildMapTools({
   required CensusService census,
   HouseholdEducationService? education,
   FocusedGisDiscovery? discovery,
+  bool includeRouting = true,
 }) => [
   _describeMap(workspace, discovery),
   ...buildMapLayerTools(workspace),
-  ...buildRouteTools(workspace),
+  if (includeRouting) ...buildRouteTools(workspace),
   _drawArea(workspace, discovery),
   if (discovery != null) _discoverAreaData(workspace, discovery),
   _inspectSpotLayers(workspace),

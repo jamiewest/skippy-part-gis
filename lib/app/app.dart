@@ -78,6 +78,7 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
     north: 50,
   );
   bool _hasSelectedCounty = false;
+  int _cameraFitGeneration = 0;
 
   late CountySource _county = _dependencies.initialCounty;
   late GisMapViewModel _viewModel = _dependencies.createMapViewModel(_county);
@@ -115,9 +116,10 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
         darkTheme: AtlasTheme.dark,
         themeMode: _preferences.themeMode,
         home: GisMapScreen(
-          key: ValueKey('${_county.id}:$_hasSelectedCounty'),
+          key: const ValueKey('atlas-workspace'),
           viewModel: _viewModel,
           preferences: _preferences,
+          cameraFitGeneration: _cameraFitGeneration,
           assistantFactory: widget.dependencies == null
               ? () => widget.services.getRequiredService<MapAssistant>()
               : null,
@@ -127,6 +129,7 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
             options: _options,
             activeId: _county.id,
             onSelected: _selectCounty,
+            onAutoSelect: _autoSelectCounty,
           ),
         ),
       ),
@@ -145,12 +148,30 @@ class _RiversideAtlasAppState extends State<RiversideAtlasApp> {
     final previous = _viewModel;
     setState(() {
       _hasSelectedCounty = true;
+      _cameraFitGeneration++;
       _county = county;
       _viewModel = _dependencies.createMapViewModel(county);
     });
     // The assistant's tools read through the handle, so pointing it at the
     // new workspace is what stops them answering about the county the user
     // just left.
+    _workspace?.attach(_viewModel, county);
+    WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+  }
+
+  /// Seamless in-place county switch triggered by zooming into a single
+  /// jurisdiction without jarring camera movement.
+  void _autoSelectCounty(CountyOption option) {
+    final county = CountySources.byId(option.id);
+    if (county == null || county.id == _county.id) {
+      return;
+    }
+    final previous = _viewModel;
+    setState(() {
+      _hasSelectedCounty = true;
+      _county = county;
+      _viewModel = _dependencies.createMapViewModel(county);
+    });
     _workspace?.attach(_viewModel, county);
     WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
   }

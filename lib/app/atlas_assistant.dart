@@ -5,6 +5,7 @@ import 'package:agents/agents.dart';
 import 'package:anthropic_sdk_dart/anthropic_sdk_dart.dart' as anthropic;
 import 'package:extensions/configuration.dart';
 import 'package:extensions/ai.dart';
+import 'package:riverside_atlas/app/atlas_info.dart';
 import 'package:riverside_atlas/data/services/assistant/assistant_backend.dart';
 import 'package:riverside_atlas/data/services/assistant/gemini_assistant_backend.dart';
 import 'package:riverside_atlas/data/services/assistant/openai_assistant_backend.dart';
@@ -197,6 +198,7 @@ extension AtlasAssistantServiceCollectionExtensions on ServiceCollection {
               services.getRequiredService<http.Client>(),
             ),
             census: services.getRequiredService<CensusService>(),
+            includeRouting: atlasEnableRouting,
           ),
         ),
       );
@@ -205,16 +207,29 @@ extension AtlasAssistantServiceCollectionExtensions on ServiceCollection {
   }
 }
 
+/// Active assistant instructions for this build configuration.
+String get activeAssistantInstructions {
+  if (atlasEnableRouting) return assistantInstructions;
+  return assistantInstructions.replaceFirst(
+    RegExp(
+      r'- For routing requests,[\s\S]*?(?=- Call describe_map)',
+      multiLine: true,
+    ),
+    '',
+  );
+}
+
 /// All providers receive the same instructions and GIS functions.
 AssistantBackend buildAssistantBackend({
   required AssistantSettings settings,
   required http.Client client,
   required List<AITool> tools,
 }) {
+  final instructions = activeAssistantInstructions;
   if (settings.provider == AssistantProvider.apple) {
     return AppleAssistantBackend(
       cloud: settings.appleCloud,
-      instructions: assistantInstructions,
+      instructions: instructions,
       tools: tools,
     );
   }
@@ -231,7 +246,7 @@ AssistantBackend buildAssistantBackend({
       client: client,
       apiKey: key,
       model: settings.effectiveModel,
-      instructions: assistantInstructions,
+      instructions: instructions,
       tools: tools,
     );
   }
@@ -240,7 +255,7 @@ AssistantBackend buildAssistantBackend({
       client: client,
       apiKey: key,
       model: settings.effectiveModel,
-      instructions: assistantInstructions,
+      instructions: instructions,
       tools: tools,
     );
   }
@@ -253,7 +268,7 @@ AssistantBackend buildAssistantBackend({
     ).asAIAgent(
       name: 'Atlas',
       modelId: settings.effectiveModel,
-      instructions: assistantInstructions,
+      instructions: instructions,
       tools: tools,
     ),
   );

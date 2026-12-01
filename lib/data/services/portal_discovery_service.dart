@@ -57,6 +57,7 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
   final Map<String, Future<List<GisPortal>>> _stateInFlight = {};
   final Map<String, Set<String>> _countyOrganisations = {};
   final Map<String, List<GisPortal>> _placePortals = {};
+  final Map<String, UsPlace> _knownPlaces = {};
   final Map<String, int> _placeBudget = {};
   final Set<String> _searchedPlaces = {};
 
@@ -429,6 +430,21 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
   /// consolidated city and its coextensive town — is one entry, because it
   /// is one government and searching for it twice would spend the budget
   /// twice.
+  /// Cached municipalities previously returned by TIGERweb covering [viewport].
+  List<UsPlace> placesCovering(GeoBounds viewport) {
+    final matches = [
+      for (final place in _knownPlaces.values)
+        if (place.bounds.intersects(viewport)) place,
+    ];
+    matches.sort(
+      (a, b) => _overlapArea(
+        b.bounds,
+        viewport,
+      ).compareTo(_overlapArea(a.bounds, viewport)),
+    );
+    return matches;
+  }
+
   Future<List<UsPlace>> _placesIn(GeoBounds viewport) async {
     final envelope =
         '${viewport.west},${viewport.south},'
@@ -455,6 +471,7 @@ final class PortalDiscoveryService implements PortalDiscoveryRepository {
       for (final feature
           in page?['features'] as List<Object?>? ?? const <Object?>[]) {
         if (_placeOf(feature) case final place?) {
+          _knownPlaces[place.geoid] = place;
           byName.putIfAbsent('${place.name}|${place.stateFips}', () => place);
         }
       }

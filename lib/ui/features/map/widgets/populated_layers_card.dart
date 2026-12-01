@@ -113,6 +113,7 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
     final total = entries.length + omitted;
     final checked = page?['layersInspected'] ?? 0;
     final scope = model.areaSelection == null ? 'Map view' : 'Drawn area';
+    final zoomScope = model.zoomScope;
     final status = model.scanningSources
         ? 'Checking published layers…'
         : page == null
@@ -148,6 +149,17 @@ class _PopulatedLayersCardState extends State<PopulatedLayersCard> {
           if (model.scanningSources)
             const LinearProgressIndicator(minHeight: 2),
           if (expanded) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                '${zoomScope.label} view · ${zoomScope.sourcesSummary}'
+                '${zoomScope.nextZoomHint == null ? '' : ' · ${zoomScope.nextZoomHint}'}',
+                key: const Key('discovery-zoom-scope-summary'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
             if (page == null && !model.scanningSources)
               Align(
                 alignment: Alignment.centerLeft,

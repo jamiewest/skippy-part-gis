@@ -48,6 +48,7 @@ final class CountySelection {
     required this.options,
     required this.activeId,
     required this.onSelected,
+    this.onAutoSelect,
   });
 
   /// Every configured county, in picker order.
@@ -58,6 +59,10 @@ final class CountySelection {
 
   /// Called with the county the user picked.
   final ValueChanged<CountyOption> onSelected;
+
+  /// Called when viewport zoom unambiguously resolves to a single county
+  /// without moving the camera.
+  final ValueChanged<CountyOption>? onAutoSelect;
 
   /// The active county, falling back to the first configured one.
   CountyOption get active {
@@ -187,7 +192,7 @@ class CountySwitchChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ActionChip(
-      key: const Key('county-switch-chip'),
+      key: Key('county-switch-chip-${county.id}'),
       avatar: const Icon(Icons.my_location, size: 18),
       label: Text('Switch to ${county.label}'),
       onPressed: onPressed,

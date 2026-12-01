@@ -22,6 +22,9 @@ class AssistantPanel extends StatefulWidget {
     this.dictation,
     this.composer,
     this.compact = false,
+    this.embeddedInSheet = false,
+    this.headerTitle,
+    this.onOpenHistory,
     this.contextLabel,
     super.key,
   });
@@ -32,6 +35,12 @@ class AssistantPanel extends StatefulWidget {
   /// State retained when the conversation leaves the screen.
   final AssistantComposer? composer;
   final bool compact;
+
+  /// When true, omits the standalone app-bar header because a hosting sheet
+  /// supplies the title, drag handle, history action, and close button.
+  final bool embeddedInSheet;
+  final String? headerTitle;
+  final VoidCallback? onOpenHistory;
   final String? contextLabel;
 
   /// Optional controller for embedding or testing; the panel owns its lifetime.
@@ -160,14 +169,14 @@ class _AssistantPanelState extends State<AssistantPanel>
   String? _allowedCloudProvider;
   bool _askingPermission = false;
 
-  Future<void> _send() async {
+  Future<void> _send([String? overrideText]) async {
     if (!widget.assistant.available ||
         widget.assistant.isThinking ||
         _dictation.listening ||
         _dictation.busy) {
       return;
     }
-    final text = _input.text.trim();
+    final text = (overrideText ?? _input.text).trim();
     if (text.isEmpty) {
       return;
     }
@@ -294,7 +303,7 @@ class _AssistantPanelState extends State<AssistantPanel>
     return Material(
       key: const Key('assistant-panel'),
       color: theme.colorScheme.surface,
-      elevation: 8,
+      elevation: widget.embeddedInSheet ? 0 : 8,
       child: ListenableBuilder(
         listenable: widget.assistant,
         builder: (context, _) {
@@ -303,88 +312,211 @@ class _AssistantPanelState extends State<AssistantPanel>
             builder: (context, constraints) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Material(
-                  color: theme.colorScheme.surfaceContainerHigh,
-                  child: Padding(
-                    padding: widget.compact
-                        ? const EdgeInsets.symmetric(horizontal: 8)
-                        : const EdgeInsets.fromLTRB(18, 10, 8, 10),
+                if (!widget.embeddedInSheet) ...[
+                  Material(
+                    color: theme.colorScheme.surface,
+                    child: Padding(
+                      padding: widget.compact
+                          ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4)
+                          : const EdgeInsets.fromLTRB(16, 10, 8, 10),
+                      child: Row(
+                        children: [
+                          if (widget.compact)
+                            TextButton.icon(
+                              key: const Key('assistant-map-button'),
+                              onPressed: widget.onClose,
+                              icon: const Icon(
+                                Icons.arrow_back_ios_new,
+                                size: 17,
+                              ),
+                              label: const Text('Map'),
+                            )
+                          else ...[
+                            Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primaryContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                Icons.auto_awesome_outlined,
+                                size: 17,
+                                color: theme.colorScheme.onPrimaryContainer,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.headerTitle ??
+                                      (widget.compact
+                                          ? (MediaQuery.textScalerOf(
+                                                      context,
+                                                    ).scale(1) >
+                                                    1.3
+                                                ? ''
+                                                : 'Ask AI')
+                                          : 'Ask AI'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (!widget.compact)
+                                  Text(
+                                    widget.assistant.providerLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (messages.isNotEmpty)
+                            IconButton(
+                              key: const Key('assistant-clear-button'),
+                              tooltip: 'Start a new conversation',
+                              onPressed: widget.assistant.isThinking
+                                  ? null
+                                  : widget.assistant.clear,
+                              icon: const Icon(Icons.refresh, size: 18),
+                            ),
+                          if (widget.compact && widget.assistant.canConfigure)
+                            IconButton(
+                              key: const Key('assistant-settings-button'),
+                              tooltip: 'AI settings',
+                              onPressed: _dictation.listening || _dictation.busy
+                                  ? null
+                                  : _mobileSettings,
+                              icon: const Icon(Icons.tune),
+                            ),
+                          if (!widget.compact)
+                            IconButton(
+                              key: const Key('assistant-close-button'),
+                              tooltip: 'Close',
+                              onPressed: widget.onClose,
+                              icon: const Icon(Icons.close, size: 18),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                ],
+                if (widget.embeddedInSheet && constraints.maxHeight >= 108)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 6, 2),
                     child: Row(
                       children: [
-                        if (widget.compact)
-                          TextButton.icon(
-                            key: const Key('assistant-map-button'),
-                            onPressed: widget.onClose,
-                            icon: const Icon(
-                              Icons.arrow_back_ios_new,
-                              size: 18,
-                            ),
-                            label: const Text('Map'),
-                          )
-                        else
-                          Icon(
-                            Icons.auto_awesome_outlined,
-                            size: 18,
-                            color: theme.colorScheme.primary,
-                          ),
-                        const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            widget.compact
-                                ? (MediaQuery.textScalerOf(context).scale(1) >
-                                          1.3
-                                      ? ''
-                                      : 'Ask AI')
-                                : widget.assistant.providerLabel,
-                            style: theme.textTheme.titleSmall,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: theme.colorScheme.outlineVariant,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.place_outlined,
+                                  size: 14,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    widget.contextLabel ??
+                                        widget.assistant.providerLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         if (messages.isNotEmpty)
                           IconButton(
                             key: const Key('assistant-clear-button'),
                             tooltip: 'Start a new conversation',
+                            visualDensity: VisualDensity.compact,
                             onPressed: widget.assistant.isThinking
                                 ? null
                                 : widget.assistant.clear,
                             icon: const Icon(Icons.refresh, size: 18),
                           ),
-                        if (widget.compact && widget.assistant.canConfigure)
+                        if (widget.assistant.canConfigure)
                           IconButton(
                             key: const Key('assistant-settings-button'),
                             tooltip: 'AI settings',
+                            visualDensity: VisualDensity.compact,
                             onPressed: _dictation.listening || _dictation.busy
                                 ? null
                                 : _mobileSettings,
-                            icon: const Icon(Icons.tune),
-                          ),
-                        if (!widget.compact)
-                          IconButton(
-                            key: const Key('assistant-close-button'),
-                            tooltip: 'Close',
-                            onPressed: widget.onClose,
-                            icon: const Icon(Icons.close, size: 18),
+                            icon: const Icon(Icons.tune, size: 18),
                           ),
                       ],
                     ),
-                  ),
-                ),
-                const Divider(height: 1),
-                if (widget.contextLabel != null && constraints.maxHeight >= 300)
+                  )
+                else if (!widget.embeddedInSheet &&
+                    widget.contextLabel != null &&
+                    constraints.maxHeight >=
+                        (MediaQuery.textScalerOf(context).scale(1) > 1.3
+                            ? 380
+                            : 280))
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      widget.contextLabel!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.place_outlined,
+                            size: 15,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              widget.contextLabel!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 if (widget.assistant.canConfigure && !widget.compact)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
                     child: Row(
                       children: [
                         Expanded(
@@ -458,9 +590,22 @@ class _AssistantPanelState extends State<AssistantPanel>
                           messages: messages,
                           controller: _transcript,
                           isThinking: widget.assistant.isThinking,
+                          onSelectPrompt: (prompt) => _send(prompt),
                         )
                       : _Unavailable(
                           reason: widget.assistant.unavailableReason ?? '',
+                          onOpenSettings: widget.assistant.canConfigure
+                              ? (widget.compact
+                                    ? _mobileSettings
+                                    : _editSettings)
+                              : null,
+                          onRetry: widget.assistant.canRetry
+                              ? widget.assistant.initialize
+                              : null,
+                          retryLabel:
+                              widget.assistant.providerLabel.startsWith('Apple')
+                              ? 'Retry Apple Intelligence'
+                              : 'Retry provider',
                         ),
                 ),
                 if (_hasNewMessages)
@@ -468,17 +613,6 @@ class _AssistantPanelState extends State<AssistantPanel>
                     onPressed: _latest,
                     icon: const Icon(Icons.arrow_downward),
                     label: const Text('Latest message'),
-                  ),
-                if (!widget.assistant.available &&
-                    !widget.assistant.isChecking &&
-                    widget.assistant.canRetry)
-                  TextButton(
-                    onPressed: widget.assistant.initialize,
-                    child: Text(
-                      widget.assistant.providerLabel.startsWith('Apple')
-                          ? 'Retry Apple Intelligence'
-                          : 'Retry provider',
-                    ),
                   ),
                 ConstrainedBox(
                   constraints: BoxConstraints(
@@ -518,66 +652,95 @@ class _AssistantPanelState extends State<AssistantPanel>
                 if (widget.assistant.available) ...[
                   const Divider(height: 1),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            key: const Key('assistant-input'),
-                            controller: _input,
-                            readOnly: _dictation.listening || _dictation.busy,
-                            focusNode: _inputFocus,
-                            minLines: 1,
-                            maxLines: widget.compact
-                                ? ((constraints.maxHeight - 150) /
-                                          MediaQuery.textScalerOf(
-                                            context,
-                                          ).scale(20))
-                                      .floor()
-                                      .clamp(1, 4)
-                                : 4,
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: widget.compact
-                                ? TextInputAction.newline
-                                : TextInputAction.send,
-                            onSubmitted: widget.compact ? null : (_) => _send(),
-                            decoration: const InputDecoration(
-                              hintText: 'Ask about the area on the map',
-                              border: OutlineInputBorder(),
-                              isDense: true,
+                    padding: EdgeInsets.fromLTRB(
+                      widget.compact ? 10 : 12,
+                      widget.compact ? 4 : 8,
+                      widget.compact ? 10 : 12,
+                      widget.compact ? 4 : 8,
+                    ),
+                    child: Container(
+                      padding: EdgeInsets.fromLTRB(
+                        widget.compact ? 12 : 14,
+                        widget.compact ? 2 : 4,
+                        widget.compact ? 4 : 6,
+                        widget.compact ? 2 : 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const Key('assistant-input'),
+                              controller: _input,
+                              readOnly:
+                                  _dictation.listening || _dictation.busy,
+                              focusNode: _inputFocus,
+                              minLines: 1,
+                              maxLines: widget.compact
+                                  ? ((constraints.maxHeight - 150) /
+                                            MediaQuery.textScalerOf(
+                                              context,
+                                            ).scale(20))
+                                        .floor()
+                                        .clamp(1, 4)
+                                  : 4,
+                              keyboardType: TextInputType.multiline,
+                              textInputAction: widget.compact
+                                  ? TextInputAction.newline
+                                  : TextInputAction.send,
+                              onSubmitted: widget.compact
+                                  ? null
+                                  : (_) => _send(),
+                              decoration: InputDecoration(
+                                hintText: 'Ask about this area…',
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                  vertical: widget.compact ? 6 : 8,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        if (_dictation.supported)
-                          IconButton(
-                            key: const Key('assistant-microphone-button'),
-                            tooltip: _dictation.listening
-                                ? 'Stop dictation'
-                                : 'Dictate a question',
+                          const SizedBox(width: 4),
+                          if (_dictation.supported)
+                            IconButton(
+                              key: const Key('assistant-microphone-button'),
+                              tooltip: _dictation.listening
+                                  ? 'Stop dictation'
+                                  : 'Dictate a question',
+                              visualDensity: VisualDensity.compact,
+                              onPressed:
+                                  widget.assistant.isThinking || _dictation.busy
+                                  ? null
+                                  : _toggleDictation,
+                              icon: Icon(
+                                _dictation.listening
+                                    ? Icons.stop_circle
+                                    : Icons.mic_none,
+                              ),
+                            ),
+                          IconButton.filled(
+                            key: const Key('assistant-send-button'),
+                            tooltip: 'Send message',
+                            visualDensity: VisualDensity.compact,
                             onPressed:
-                                widget.assistant.isThinking || _dictation.busy
+                                widget.assistant.isThinking ||
+                                    _dictation.listening ||
+                                    _dictation.busy
                                 ? null
-                                : _toggleDictation,
-                            icon: Icon(
-                              _dictation.listening
-                                  ? Icons.stop_circle
-                                  : Icons.mic_none,
-                            ),
+                                : () => _send(),
+                            icon: const Icon(Icons.arrow_upward, size: 18),
                           ),
-                        IconButton.filled(
-                          key: const Key('assistant-send-button'),
-                          tooltip: 'Send message',
-                          onPressed:
-                              widget.assistant.isThinking ||
-                                  _dictation.listening ||
-                                  _dictation.busy
-                              ? null
-                              : _send,
-                          icon: const Icon(Icons.arrow_upward, size: 18),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -596,11 +759,19 @@ class _Transcript extends StatelessWidget {
     required this.messages,
     required this.controller,
     required this.isThinking,
+    required this.onSelectPrompt,
   });
 
   final List<AssistantMessage> messages;
   final ScrollController controller;
   final bool isThinking;
+  final ValueChanged<String> onSelectPrompt;
+
+  static const _starterPrompts = [
+    'What public layers are here?',
+    'What are the demographics here?',
+    'Draw a half-mile circle here',
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -608,34 +779,49 @@ class _Transcript extends StatelessWidget {
     if (messages.isEmpty) {
       return Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.draw_outlined,
-                size: 30,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Draw a circle or a rectangle on the map, then ask about it — '
-                'or just say where to look.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.auto_awesome,
+                  size: 22,
+                  color: theme.colorScheme.onPrimaryContainer,
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               Text(
-                '“What are the demographics here?”\n'
-                '“Draw a half-mile circle around this corner.”\n'
-                '“How many addresses are in the area I drew?”',
+                'Ask about this map',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Questions use the current map area, selected property, and public GIS sources.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
-                  height: 1.7,
                 ),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final prompt in _starterPrompts)
+                    ActionChip(
+                      label: Text(prompt),
+                      onPressed: () => onSelectPrompt(prompt),
+                    ),
+                ],
               ),
             ],
           ),
@@ -645,7 +831,7 @@ class _Transcript extends StatelessWidget {
     return ListView.builder(
       controller: controller,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
       itemCount: messages.length,
       itemBuilder: (context, index) {
         final message = messages[index];
@@ -670,21 +856,25 @@ class _Bubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final (background, foreground, alignment) = switch (message.role) {
+    final isUser = message.role == AssistantRole.user;
+    final (background, foreground, alignment, border) = switch (message.role) {
       AssistantRole.user => (
         theme.colorScheme.primaryContainer,
         theme.colorScheme.onPrimaryContainer,
         Alignment.centerRight,
+        null,
       ),
       AssistantRole.assistant => (
-        theme.colorScheme.surfaceContainerHighest,
+        theme.colorScheme.surfaceContainerLow,
         theme.colorScheme.onSurface,
         Alignment.centerLeft,
+        Border.all(color: theme.colorScheme.outlineVariant),
       ),
       AssistantRole.error => (
         theme.colorScheme.errorContainer,
         theme.colorScheme.onErrorContainer,
         Alignment.centerLeft,
+        null,
       ),
     };
     return Align(
@@ -695,13 +885,31 @@ class _Bubble extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 640),
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.circular(14),
+          border: border,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(isUser ? 16 : 4),
+            bottomRight: Radius.circular(isUser ? 4 : 16),
+          ),
         ),
         child: pending
-            ? const SizedBox(
-                height: 16,
-                width: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    height: 14,
+                    width: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Thinking…',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               )
             : message.role == AssistantRole.error
             ? SelectableText(
@@ -723,11 +931,12 @@ class _Bubble extends StatelessWidget {
                     ).copyWith(
                       p: theme.textTheme.bodyMedium?.copyWith(
                         color: foreground,
+                        height: 1.45,
                       ),
                       code: theme.textTheme.bodySmall?.copyWith(
                         color: foreground,
                         fontFamily: 'monospace',
-                        backgroundColor: background,
+                        backgroundColor: theme.colorScheme.surfaceContainer,
                       ),
                     ),
                 onTapLink: (_, href, _) async {
@@ -757,25 +966,41 @@ class _Bubble extends StatelessWidget {
 
 /// Says what the assistant needs before it can answer anything.
 class _Unavailable extends StatelessWidget {
-  const _Unavailable({required this.reason});
+  const _Unavailable({
+    required this.reason,
+    this.onOpenSettings,
+    this.onRetry,
+    this.retryLabel = 'Retry provider',
+  });
 
   final String reason;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onRetry;
+  final String retryLabel;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.key_off_outlined,
-              size: 30,
-              color: theme.colorScheme.onSurfaceVariant,
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                Icons.key_off_outlined,
+                size: 22,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             Text(
               reason,
               key: const Key('assistant-unavailable-reason'),
@@ -784,6 +1009,24 @@ class _Unavailable extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            if (onOpenSettings != null || onRetry != null) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (onOpenSettings != null)
+                    FilledButton.tonalIcon(
+                      onPressed: onOpenSettings,
+                      icon: const Icon(Icons.tune, size: 18),
+                      label: const Text('AI settings'),
+                    ),
+                  if (onRetry != null)
+                    TextButton(onPressed: onRetry, child: Text(retryLabel)),
+                ],
+              ),
+            ],
           ],
         ),
       ),

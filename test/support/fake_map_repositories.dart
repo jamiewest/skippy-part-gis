@@ -14,6 +14,7 @@ import 'package:riverside_atlas/domain/models/property_ownership.dart';
 import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
 import 'package:riverside_atlas/domain/models/snapshot_status.dart';
+import 'package:riverside_atlas/domain/models/us_place.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 
@@ -42,6 +43,7 @@ GisMapViewModel buildFakeMapViewModel({
   ParcelSourceResolver? resolveParcelSource,
   PortalDiscovery? portalDiscovery,
   PortalPlaceDiscovery? portalPlaceDiscovery,
+  List<UsPlace> Function(GeoBounds viewport)? viewportPlacesLookup,
   SpotXrayRepository? spotXray,
   PlaceSearchRepository? placeSearch,
   String countyName = 'Example County',
@@ -78,6 +80,7 @@ GisMapViewModel buildFakeMapViewModel({
     selectParcelSource: selectParcelSource,
     resetParcelSource: resetParcelSource,
     portalPlaceDiscovery: portalPlaceDiscovery,
+    viewportPlacesLookup: viewportPlacesLookup,
     spotXray: spotXray,
     placeSearch: placeSearch,
   );

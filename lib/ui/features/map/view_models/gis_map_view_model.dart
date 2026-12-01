@@ -29,6 +29,8 @@ import 'package:riverside_atlas/domain/models/region_boundary.dart';
 import 'package:riverside_atlas/domain/models/situs_address.dart';
 import 'package:riverside_atlas/domain/models/snapshot_status.dart';
 import 'package:riverside_atlas/domain/models/spot_xray.dart';
+import 'package:riverside_atlas/domain/models/us_place.dart';
+import 'package:riverside_atlas/domain/models/viewport_hierarchy.dart';
 import 'package:riverside_atlas/domain/repositories/gis_repositories.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/active_overlay.dart';
 import 'package:stream_transform/stream_transform.dart';
@@ -128,6 +130,7 @@ final class GisMapViewModel extends ChangeNotifier {
     this.layerCatalog,
     this.portalDiscovery,
     this.portalPlaceDiscovery,
+    this.viewportPlacesLookup,
     this.spotXray,
     this.placeSearch,
     bool parcelsAvailable = true,
@@ -220,12 +223,12 @@ final class GisMapViewModel extends ChangeNotifier {
     final viewport = _lastViewport;
     if (!overlaysAvailable ||
         viewport == null ||
-        (viewport.zoom < 9 && _areaSelection == null)) {
+        (!zoomScope.allowsAutoDiscovery && _areaSelection == null)) {
       return null;
     }
     final b = viewport.bounds;
-    return _areaSelection?.shape.ring.join('|') ??
-        '${b.west},${b.south},${b.east},${b.north}';
+    return '${zoomScope.name}|'
+        '${_areaSelection?.shape.ring.join('|') ?? '${b.west},${b.south},${b.east},${b.north}'}';
   }
 
   /// Coalesces pans while a bounded discovery page is in flight. A stale
@@ -463,6 +466,9 @@ final class GisMapViewModel extends ChangeNotifier {
   /// highly in a county-wide search.
   final PortalPlaceDiscovery? portalPlaceDiscovery;
 
+  /// Cached runtime lookup of municipalities intersecting a viewport.
+  final List<UsPlace> Function(GeoBounds viewport)? viewportPlacesLookup;
+
   /// Multi-agency spot inspection across active layers and portals.
   final SpotXrayRepository? spotXray;
 
@@ -483,6 +489,8 @@ final class GisMapViewModel extends ChangeNotifier {
   PortalDiscoveryStatus _discoveryStatus = PortalDiscoveryStatus.idle;
   final List<CityPortals> _cities;
   Set<String> _visibleCityNames = const {};
+  List<CityFocusOption> _visibleCityOptions = const [];
+  String? _focusedCityName;
   final Map<String, List<CatalogService>> _catalogue = {};
   final Map<String, String> _portalMessages = {};
   final Set<String> _unreadablePortals = {};
@@ -733,6 +741,30 @@ final class GisMapViewModel extends ChangeNotifier {
   /// county's own tier under dozens of cities.
   static const _cityCatalogZoom = 10.0;
 
+  /// Current camera zoom, or `null` before the map reports a viewport.
+  double? get currentZoom => _lastViewport?.zoom;
+
+  /// Administrative hierarchy depth unlocked by the current zoom level.
+  MapZoomScope get zoomScope => _areaSelection != null
+      ? MapZoomScope.city
+      : MapZoomScope.forZoom(_lastViewport?.zoom);
+
+  /// Municipalities overlapping the local viewport at city zoom.
+  List<CityFocusOption> get visibleCities =>
+      List.unmodifiable(_visibleCityOptions);
+
+  /// Explicitly focused municipality name when 2+ cities are visible.
+  String? get focusedCityName => _focusedCityName;
+
+  /// Focuses city-tier portals on [cityName], or clears focus when null.
+  void setFocusedCity(String? cityName) {
+    final normalized = cityName?.trim();
+    final next = (normalized == null || normalized.isEmpty) ? null : normalized;
+    if (_focusedCityName == next) return;
+    _focusedCityName = next;
+    notifyListeners();
+  }
+
   /// Recomputes which cities the viewport is over.
   ///
   /// Returns whether the set changed. Deliberately does not notify: this runs
@@ -741,17 +773,63 @@ final class GisMapViewModel extends ChangeNotifier {
   /// map's own build — `onPositionChanged` is called from it — which the
   /// framework rejects as a build-during-build.
   bool _refreshVisibleCities(_ViewportRequest request) {
-    final visible = <String>{
-      if (request.zoom >= _cityCatalogZoom)
-        for (final city in _cities)
-          if (city.bounds.intersects(request.bounds)) city.name,
-    };
-    if (setEquals(visible, _visibleCityNames)) {
+    final visible = <String>{};
+    final optionsByName = <String, CityFocusOption>{};
+    if (request.zoom >= _cityCatalogZoom) {
+      for (final city in _cities) {
+        if (city.bounds.intersects(request.bounds)) {
+          visible.add(city.name);
+          optionsByName.putIfAbsent(
+            city.name.toLowerCase(),
+            () => CityFocusOption(name: city.name, bounds: city.bounds),
+          );
+        }
+      }
+      if (viewportPlacesLookup case final lookup?) {
+        for (final place in lookup(request.bounds)) {
+          optionsByName.putIfAbsent(
+            place.name.toLowerCase(),
+            () => CityFocusOption(name: place.name, bounds: place.bounds),
+          );
+        }
+      }
+      for (final portal in _discovered.values) {
+        if (portal.tier == PortalTier.city &&
+            portal.coverage != null &&
+            portal.coverage!.intersects(request.bounds)) {
+          final name = _cleanCityLabel(portal.publisher);
+          if (name.isNotEmpty) {
+            optionsByName.putIfAbsent(
+              name.toLowerCase(),
+              () => CityFocusOption(name: name, bounds: portal.coverage!),
+            );
+          }
+        }
+      }
+    }
+    final nextOptions = List<CityFocusOption>.unmodifiable(optionsByName.values);
+    var focusCleared = false;
+    if (_focusedCityName != null &&
+        !optionsByName.containsKey(_focusedCityName!.toLowerCase())) {
+      _focusedCityName = null;
+      focusCleared = true;
+    }
+    final namesChanged = !setEquals(visible, _visibleCityNames);
+    final optionsChanged = !listEquals(nextOptions, _visibleCityOptions);
+    if (!namesChanged && !optionsChanged && !focusCleared) {
       return false;
     }
     _visibleCityNames = visible;
+    _visibleCityOptions = nextOptions;
     return true;
   }
+
+  static String _cleanCityLabel(String publisher) => publisher
+      .replaceFirst(
+        RegExp(r'^(City|Town|Village)\s+of\s+', caseSensitive: false),
+        '',
+      )
+      .trim();
 
   /// Schedules address suggestions for [query].
   void search(String query) {
@@ -1517,11 +1595,23 @@ final class GisMapViewModel extends ChangeNotifier {
   /// catalogue appear.
   List<GisPortal> get portals {
     final viewport = _lastViewport?.bounds;
+    final scope = zoomScope;
+    final gateByZoom = _lastViewport != null && _areaSelection == null;
+    final focusedCity =
+        gateByZoom && scope == MapZoomScope.city ? _focusedCityName : null;
     final seen = <String>{};
     final local = <GisPortal>[];
     final state = <GisPortal>[];
     final national = <GisPortal>[];
-    void offer(GisPortal portal) {
+    void offer(GisPortal portal, {String? cityName}) {
+      if (gateByZoom && !scope.allowsTier(portal.tier)) {
+        return;
+      }
+      if (focusedCity != null &&
+          portal.tier == PortalTier.city &&
+          !_cityMatchesFocus(portal, focusedCity, cityName: cityName)) {
+        return;
+      }
       if (viewport != null && !portal.coversViewport(viewport)) {
         return;
       }
@@ -1545,11 +1635,26 @@ final class GisMapViewModel extends ChangeNotifier {
     }
     for (final city in _cities) {
       if (_visibleCityNames.contains(city.name)) {
-        city.portals.forEach(offer);
+        for (final portal in city.portals) {
+          offer(portal, cityName: city.name);
+        }
       }
     }
     _discovered.values.forEach(offer);
     return List.unmodifiable([...local, ...state, ...national]);
+  }
+
+  static bool _cityMatchesFocus(
+    GisPortal portal,
+    String focusName, {
+    String? cityName,
+  }) {
+    final target = focusName.trim().toLowerCase();
+    if (cityName != null && cityName.trim().toLowerCase() == target) {
+      return true;
+    }
+    final cleaned = _cleanCityLabel(portal.publisher).toLowerCase();
+    return cleaned == target || portal.publisher.toLowerCase().contains(target);
   }
 
   /// [portals] grouped by publisher, one entry per source in the panel.
@@ -1647,7 +1752,11 @@ final class GisMapViewModel extends ChangeNotifier {
     try {
       final found = await discovery(request.bounds);
       _lastPlaceSearch = request.bounds;
-      if (_remember(found) > 0) {
+      final added = _remember(found);
+      final citiesChanged = _lastViewport != null
+          ? _refreshVisibleCities(_lastViewport!)
+          : false;
+      if (added > 0 || citiesChanged) {
         notifyListeners();
       }
     } on Object {

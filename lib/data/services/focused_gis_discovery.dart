@@ -7,6 +7,7 @@ import 'package:riverside_atlas/data/services/county_source.dart';
 import 'package:riverside_atlas/data/services/layer_themes.dart';
 import 'package:riverside_atlas/domain/models/area_selection.dart';
 import 'package:riverside_atlas/domain/models/gis_portal.dart';
+import 'package:riverside_atlas/domain/models/viewport_hierarchy.dart';
 import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
 
 /// Incrementally samples every available catalogue, including inactive layers.
@@ -92,7 +93,8 @@ final class FocusedGisDiscovery {
                 .ring
                 .toString() ==
             area.ring.toString();
-    final key = '${county?.fips}|$geometry';
+    final zoomScope = model.zoomScope;
+    final key = '${county?.fips}|${zoomScope.name}|$geometry';
     var scan = _scan;
     if (scan == null || scan.key != key || !identical(scan.model, model)) {
       scan = _scan = _Scan(key, model, geometry);
@@ -114,19 +116,22 @@ final class FocusedGisDiscovery {
         final parcelOrigin = county.detectedParcels != null
             ? PortalOrigin.discovered
             : PortalOrigin.registered;
-        scan.add(
-          _Job(
-            parcelUrl,
-            county.detectedParcels?.publisherLabel ?? layers.parcelQuery.host,
-            _Kind.layer,
-            tier: parcelTier,
-            origin: parcelOrigin,
-            portalKey: layers.parcelQuery.host,
-            serviceName: serviceName,
-            label: serviceName,
-            seed: true,
-          ),
-        );
+        if (zoomScope.index >= MapZoomScope.county.index &&
+            zoomScope.allowsTier(parcelTier)) {
+          scan.add(
+            _Job(
+              parcelUrl,
+              county.detectedParcels?.publisherLabel ?? layers.parcelQuery.host,
+              _Kind.layer,
+              tier: parcelTier,
+              origin: parcelOrigin,
+              portalKey: layers.parcelQuery.host,
+              serviceName: serviceName,
+              label: serviceName,
+              seed: true,
+            ),
+          );
+        }
       }
     }
     // A viewport outside the selected county can still discover its publishers.
@@ -137,6 +142,7 @@ final class FocusedGisDiscovery {
         for (final city in county.cities)
           if (city.bounds.intersects(bounds)) ...city.portals,
       ]) {
+        if (!zoomScope.allowsTier(portal.tier)) continue;
         scan.add(
           _Job(
             portal.root,
@@ -148,9 +154,10 @@ final class FocusedGisDiscovery {
           ),
         );
       }
-      if (findPortals != null) {
+      if (findPortals != null && zoomScope.index >= MapZoomScope.county.index) {
         try {
           for (final portal in await findPortals!(county)) {
+            if (!zoomScope.allowsTier(portal.tier)) continue;
             scan.add(
               _Job(
                 portal.root,
@@ -167,11 +174,15 @@ final class FocusedGisDiscovery {
         }
       }
     }
-    if (local) await model.discoverPortals();
+    if (local && zoomScope.index >= MapZoomScope.county.index) {
+      await model.discoverPortals();
+    }
     // Newly discovered city/county portals join the same scan without
     // discarding samples already read for this focus.
     for (final portal in model.portals.where(
-      (p) => local || p.tier == PortalTier.national,
+      (p) =>
+          zoomScope.allowsTier(p.tier) &&
+          (local || p.tier == PortalTier.national),
     )) {
       scan.add(
         _Job(
@@ -274,6 +285,7 @@ final class FocusedGisDiscovery {
     }
     return {
       'status': current.queue.isEmpty ? 'complete' : 'partial',
+      'zoomScope': zoomScope.name,
       'county': county?.displayName ?? 'Visible map area',
       'focus': model.areaSelection == null
           ? 'visible extent (county before first viewport)'

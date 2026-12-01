@@ -39,10 +39,9 @@ Atlas is a map-first public GIS and civic data explorer for the United States. *
    - Select **Riverside County, CA** and expand **Household education** in the sidebar/sheet.
    - Select the top tract (e.g. **Tract 406.09**) to center the map on that Census tract and inspect the ACS 5-year estimate (householders with a bachelor's degree or higher), survey release attribution, and 90% margin of error via Esri's public keyless ACS feature service.
 
-4. **Route Builder & Crowdsourced ALPR Layer (Informational Routing)**
-   - Open **Route builder** (bottom toolbar **Route** on phone or FAB on desktop/tablet) to plan driving routes between user-chosen stops via Valhalla (`valhalla1.openstreetmap.de`) and Photon (`photon.komoot.io`).
-   - Users can optionally choose **Lower camera exposure** or **Avoid mapped coverage** and filter **All ALPRs, including Flock** vs. **Known Flock readers only**.
-   - **Data provenance & safety:** Mapped reader points come strictly from public crowdsourced OpenStreetMap tags (`man_made=surveillance` and `surveillance:type=ALPR`) queried via Overpass API (`overpass-api.de`). Atlas does not access camera feeds, license plate images, or live telemetry, and reports incomplete queries or unmet constraints plainly.
+4. **Route Builder & Crowdsourced ALPR Layer (Currently Gated Off by Default)**
+   - Route Builder is gated behind `--dart-define=ATLAS_ENABLE_ROUTING=true` and is disabled by default (`ATLAS_ENABLE_ROUTING=false`) in the TestFlight / App Store release build.
+   - When enabled, mapped reader points come strictly from public crowdsourced OpenStreetMap tags (`man_made=surveillance` and `surveillance:type=ALPR`) queried via Overpass API (`overpass-api.de`), with no camera feeds or license plate imagery.
 
 5. **Optional AI Assistant & On-Device Dictation**
    - The AI chat panel is closed by default and AI providers are only initialized when opened.

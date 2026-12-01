@@ -2,13 +2,18 @@ part of 'gis_map_screen.dart';
 
 class _CompactWorkspace extends StatefulWidget {
   const _CompactWorkspace({
+    super.key,
     required this.viewModel,
-    this.onAssistant,
+    this.resolveAssistant,
+    required this.composer,
+    this.onOpenAssistantHistory,
     required this.countySelection,
     required this.initialCenter,
     required this.initialBounds,
-    required this.viewportCounty,
-    required this.onCenterChanged,
+    required this.hierarchy,
+    required this.onViewportChanged,
+    required this.onSelectCrumb,
+    required this.onSelectCity,
     required this.mapController,
     required this.searchController,
     required this.searchFocus,
@@ -27,8 +32,11 @@ class _CompactWorkspace extends StatefulWidget {
   final CountySelection? countySelection;
   final LatLng initialCenter;
   final GeoBounds? initialBounds;
-  final CountyOption? viewportCounty;
-  final ValueChanged<LatLng> onCenterChanged;
+  final ViewportHierarchy? hierarchy;
+  final void Function(GeoBounds bounds, double zoom, LatLng center)
+  onViewportChanged;
+  final ValueChanged<HierarchyCrumb> onSelectCrumb;
+  final ValueChanged<CityFocusOption> onSelectCity;
   final MapController mapController;
   final TextEditingController searchController;
   final FocusNode searchFocus;
@@ -37,12 +45,15 @@ class _CompactWorkspace extends StatefulWidget {
   final bool enableBaseMap;
   final ValueChanged<Uri> onWebSearch;
 
-  final VoidCallback? onAssistant;
+  final MapAssistant Function()? resolveAssistant;
+  final AssistantComposer composer;
+  final VoidCallback? onOpenAssistantHistory;
   @override
   State<_CompactWorkspace> createState() => _CompactWorkspaceState();
 }
 
 enum _PhoneSurface {
+  assistant,
   property,
   results,
   layers,
@@ -57,6 +68,8 @@ enum _PhoneSurface {
 
 class _CompactWorkspaceState extends State<_CompactWorkspace> {
   _PhoneSurface? _surface;
+  _PhoneSurface? _returnSurface;
+  MapAssistant? _activeAssistant;
   double _fraction = .5;
   Object? _selection;
   Object? _identified;
@@ -75,6 +88,22 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     model.addListener(_sync);
     model.routing?.addListener(_sync);
     _sync();
+  }
+
+  @override
+  void didUpdateWidget(_CompactWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.viewModel, widget.viewModel)) {
+      oldWidget.viewModel.removeListener(_sync);
+      oldWidget.viewModel.routing?.removeListener(_sync);
+      widget.viewModel.addListener(_sync);
+      widget.viewModel.routing?.addListener(_sync);
+      _selection = null;
+      _identified = null;
+      _spotXray = null;
+      _routeWasOpen = false;
+      _sync();
+    }
   }
 
   @override
@@ -145,22 +174,54 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     });
   }
 
-  void _show(_PhoneSurface surface) {
+  void _show(_PhoneSurface surface, {double fraction = .5}) {
     FocusManager.instance.primaryFocus?.unfocus();
     if (surface != _PhoneSurface.route) model.routing?.showPanel(false);
     model.setAreaSelectMode(false);
     model.setSpotXrayMode(false);
     setState(() {
       _draft = null;
+      _returnSurface = null;
       _surface = surface;
-      _fraction = .5;
+      _fraction = fraction;
+    });
+  }
+
+  void _openAssistant() {
+    final resolve = widget.resolveAssistant;
+    if (resolve == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    model.routing?.showPanel(false);
+    model.setAreaSelectMode(false);
+    model.setSpotXrayMode(false);
+    final previous = _surface != null && _surface != _PhoneSurface.assistant
+        ? _surface
+        : _returnSurface;
+    setState(() {
+      _draft = null;
+      _returnSurface = previous;
+      _activeAssistant ??= resolve();
+      _surface = _PhoneSurface.assistant;
+      _fraction = MediaQuery.sizeOf(context).height < 500 ? .72 : .56;
     });
   }
 
   void _close() {
     if (_surface == _PhoneSurface.route) model.routing?.showPanel(false);
     if (_surface == _PhoneSurface.spotXray) model.clearSpotXray();
-    setState(() => _surface = null);
+    if (_surface == _PhoneSurface.assistant && _returnSurface != null) {
+      final backTo = _returnSurface!;
+      setState(() {
+        _surface = backTo;
+        _returnSurface = null;
+        _fraction = backTo == _PhoneSurface.property ? .4 : .5;
+      });
+    } else {
+      setState(() {
+        _surface = null;
+        _returnSurface = null;
+      });
+    }
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
@@ -339,8 +400,10 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                     initialCenter: widget.initialCenter,
                     initialBounds: widget.initialBounds,
                     countySelection: widget.countySelection,
-                    viewportCounty: widget.viewportCounty,
-                    onCenterChanged: widget.onCenterChanged,
+                    hierarchy: widget.hierarchy,
+                    onViewportChanged: widget.onViewportChanged,
+                    onSelectCrumb: widget.onSelectCrumb,
+                    onSelectCity: widget.onSelectCity,
                     enableBaseMap: widget.enableBaseMap,
                     compact: true,
                     overlayPadding: padding,
@@ -399,6 +462,20 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                       onHeightChanged: (value) =>
                           setState(() => _fraction = value / maxSheet),
                       onClose: _close,
+                      closeButtonKey: _surface == _PhoneSurface.assistant
+                          ? const Key('assistant-map-button')
+                          : null,
+                      actions: _surface == _PhoneSurface.assistant &&
+                              widget.onOpenAssistantHistory != null
+                          ? [
+                              IconButton(
+                                key: const Key('assistant-history-button'),
+                                tooltip: 'Conversation history',
+                                onPressed: widget.onOpenAssistantHistory,
+                                icon: const Icon(Icons.history),
+                              ),
+                            ]
+                          : const [],
                       onSettled: () =>
                           WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (!mounted) return;
@@ -431,11 +508,11 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                           height: barHeight,
                           child: Row(
                             children: [
-                              if (widget.onAssistant != null)
+                              if (widget.resolveAssistant != null)
                                 _action(
                                   'Ask AI',
                                   Icons.auto_awesome_outlined,
-                                  widget.onAssistant,
+                                  _openAssistant,
                                   'open-assistant-button',
                                 ),
                               _action(
@@ -444,17 +521,16 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
                                 () => _show(_PhoneSurface.layers),
                                 'open-phone-layers',
                               ),
-                              _action(
-                                'Route',
-                                Icons.route,
-                                model.routing == null
-                                    ? null
-                                    : () {
-                                        _show(_PhoneSurface.route);
-                                        model.routing!.showPanel(true);
-                                      },
-                                'open-route-builder',
-                              ),
+                              if (model.routing != null)
+                                _action(
+                                  'Route',
+                                  Icons.route,
+                                  () {
+                                    _show(_PhoneSurface.route);
+                                    model.routing!.showPanel(true);
+                                  },
+                                  'open-route-builder',
+                                ),
                               _action(
                                 'More',
                                 Icons.more_horiz,
@@ -561,6 +637,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   );
 
   String get _title => switch (_surface) {
+    _PhoneSurface.assistant => 'Ask AI',
     _PhoneSurface.property => 'Property',
     _PhoneSurface.results => 'Area results',
     _PhoneSurface.layerDetail => 'Layer details',
@@ -575,6 +652,20 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
   };
 
   Widget _content() => switch (_surface) {
+    _PhoneSurface.assistant => AssistantPanel(
+      assistant: _activeAssistant!,
+      composer: widget.composer,
+      compact: true,
+      embeddedInSheet: true,
+      onOpenHistory: widget.onOpenAssistantHistory,
+      contextLabel:
+          model.selectedAddress?.fullAddress ??
+          model.selectedParcel?.situsAddress ??
+          (model.areaSelection != null
+              ? '${model.countyName} · Drawn area'
+              : '${model.countyName} · Map view'),
+      onClose: _close,
+    ),
     _PhoneSurface.property => ListView(
       key: const PageStorageKey('property'),
       padding: const EdgeInsets.all(8),
@@ -583,7 +674,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
           viewModel: model,
           onWebSearch: widget.onWebSearch,
           compact: true,
-          onAssistant: widget.onAssistant,
+          onAssistant: widget.resolveAssistant == null ? null : _openAssistant,
         ),
       ],
     ),

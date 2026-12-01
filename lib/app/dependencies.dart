@@ -1,3 +1,4 @@
+import 'package:riverside_atlas/app/atlas_info.dart';
 import 'package:riverside_atlas/ui/features/map/map_workspace.dart';
 import 'package:riverside_atlas/data/services/focused_gis_discovery.dart';
 import 'package:riverside_atlas/data/services/household_education.dart';
@@ -227,25 +228,30 @@ final class AppDependencies {
     );
     late final GisMapViewModel model;
     model = GisMapViewModel(
-      routing: RouteViewModel(
-        planner: RoutePlanner(
-          routing: ValhallaRoutingService(
-            client,
-            endpoint: routingEndpoint,
-            snapEndpoint: routeSnapEndpoint,
-          ),
-          cameras: OverpassRouteCameraService(
-            client,
-            endpoint: routeCameraEndpoint,
-          ),
-        ),
-        geocoder: CountyRouteGeocoder(
-          searchAddresses: (query) => model.liveAddresses.search(query),
-          places: PhotonRouteGeocoder(client, endpoint: geocodingEndpoint),
-          stateCode: county.state?.displayAbbreviation ?? 'CA',
-          stateName: county.state?.name ?? 'California',
-        ),
-      ),
+      routing: atlasEnableRouting
+          ? RouteViewModel(
+              planner: RoutePlanner(
+                routing: ValhallaRoutingService(
+                  client,
+                  endpoint: routingEndpoint,
+                  snapEndpoint: routeSnapEndpoint,
+                ),
+                cameras: OverpassRouteCameraService(
+                  client,
+                  endpoint: routeCameraEndpoint,
+                ),
+              ),
+              geocoder: CountyRouteGeocoder(
+                searchAddresses: (query) => model.liveAddresses.search(query),
+                places: PhotonRouteGeocoder(
+                  client,
+                  endpoint: geocodingEndpoint,
+                ),
+                stateCode: county.state?.displayAbbreviation ?? 'CA',
+                stateName: county.state?.name ?? 'California',
+              ),
+            )
+          : null,
       countyName: county.displayName,
       scanSources: ({sourceUrl, fieldOffset = 0, topic}) => discovery.inspect(
         workspace,
@@ -293,6 +299,7 @@ final class AppDependencies {
       cities: county.cities,
       portalDiscovery: _discoveryFor(county),
       portalPlaceDiscovery: _placeDiscoveryFor(county),
+      viewportPlacesLookup: portalDiscovery.placesCovering,
       spotXray: SpotXrayService(client, catalog: catalog),
       placeSearch: placeSearch,
       situsAddresses: initial.situsAddresses,

@@ -13,6 +13,8 @@ class CompactSheet extends StatelessWidget {
     required this.child,
     this.onBack,
     this.onSettled,
+    this.actions = const [],
+    this.closeButtonKey,
   });
 
   final String title;
@@ -22,6 +24,8 @@ class CompactSheet extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback? onBack;
   final VoidCallback? onSettled;
+  final List<Widget> actions;
+  final Key? closeButtonKey;
   final Widget child;
 
   double get minimumHeight =>
@@ -76,6 +80,7 @@ class CompactSheet extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
+                    ...actions,
                     IconButton(
                       tooltip: height >= maximumHeight - 1
                           ? 'Collapse sheet'
@@ -95,6 +100,7 @@ class CompactSheet extends StatelessWidget {
                       ),
                     ),
                     IconButton(
+                      key: closeButtonKey,
                       tooltip: 'Close sheet',
                       onPressed: onClose,
                       icon: const Icon(Icons.close),

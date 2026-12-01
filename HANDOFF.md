@@ -17,6 +17,8 @@ The implementation branch is `gis/map-first-discovery` on `origin` (merged into 
 
 | Entry point | Responsibility |
 | --- | --- |
+| `lib/domain/models/viewport_hierarchy.dart` | `MapZoomScope`, `ViewportHierarchy`, overlap filtering and single/multi-jurisdiction resolution |
+| `lib/ui/features/map/widgets/geography_breadcrumb_bar.dart` | Interactive `Country › State › County › City` breadcrumb bar and `CitySwitchChip` |
 | `lib/data/services/layer_themes.dart` | Theme classification, `DiscoveryTopic` taxonomy and `civicRelevanceScore` ranking |
 | `lib/data/services/focused_gis_discovery.dart` | Bounded ArcGIS traversal, field metadata, geometry checks, sampled counts and incomplete coverage |
 | `lib/ui/features/map/view_models/gis_map_view_model.dart` | Debounced discovery, stale result handling, live selection and individual sublayer toggles |
@@ -42,6 +44,9 @@ Owner values stay in the local inspector. Local overlay inspection can display s
 ## Verification
 
 On December 1, 2026 on `main` (`dev.jamiewest.skippy`):
+- Added zoom-driven geographic hierarchy (`Country › State › County › City`) with an interactive `GeographyBreadcrumbBar`, seamless in-place single-county auto-switching without moving the camera, multi-county and multi-city switch chips only when 2+ jurisdictions overlap the viewport, and progressive zoom-tier data unlocking (`state >= 5.0`, `county >= 8.0`, `city >= 10.0`).
+- Gated routing UI, assistant routing tools (`includeRouting`), and routing disclosures behind `ATLAS_ENABLE_ROUTING` (default `false`).
+- Moved phone **Ask AI** into an inline draggable `CompactSheet` over the live map, polished `AssistantPanel` (context pill, starter prompt chips, chat bubbles, pill composer), and added a dedicated **Conversation history** page reachable from the inline sheet. Passed `dart analyze lib test tool/check_parcel_detection.dart` (`No issues found!`), `flutter test --no-pub` (`578` tests passed), and `flutter build ios --release --no-codesign --no-pub` (`build/ios/iphoneos/Runner.app`, `27.9MB`).
 - Renamed Apple bundle identifier and platform channel/User-Agent identifiers from `com.skippy.riversideAtlas` to `dev.jamiewest.skippy`.
 - Replaced `tile.openstreetmap.org` default basemap with public-domain USGS The National Map (`ATLAS_BASEMAP_TILE_URL` override), replaced embedded `GoogleSearchPanel` `WKWebView` (`webview_flutter`) with `url_launcher` (`SFSafariViewController` / external browser), moved Drift SQLite storage (`riverside_atlas`) into `Application Support`, gated the Private Cloud Compute switch behind `ATLAS_ENABLE_APPLE_PRIVATE_CLOUD`, fixed iOS Keychain/Settings copy, hardened `sharingOrigin` on iPad, switched `LaunchScreen.storyboard` to `systemBackgroundColor`, and configured automatic iOS signing (`ProvisioningStyle = Automatic`).
 - Synced iOS/macOS CocoaPods (`8` iOS pods, `7` macOS pods), passed `dart analyze lib test tool/check_parcel_detection.dart`, all 566 `flutter test --no-pub` tests, and `flutter build ios --release --no-codesign --no-pub`.
@@ -72,4 +77,4 @@ A live City Hall query returned one polygon with a situs address and a populated
 
 ## Known limits
 
-The automatic scan starts at zoom 9 or for a drawn area with a viewport. It samples at most five features per layer and retains up to 60 findings. Larger catalogs offer continuation. For a viewport outside the selected county, county extents supply a candidate jurisdiction and spatial queries establish whether a layer has records there. A tract comparison always names and uses the selected county. Comparisons rank point estimates, so neighboring ranks can have overlapping margins.
+Automatic discovery unlocks state portals at zoom `>= 5.0`, county portals at zoom `>= 8.0`, and municipal city portals at zoom `>= 10.0` (or for a drawn area with a viewport). It samples at most five features per layer and retains up to 60 findings. Larger catalogs offer continuation. For a viewport outside the selected county, county extents supply a candidate jurisdiction and spatial queries establish whether a layer has records there. A tract comparison always names and uses the selected county. Comparisons rank point estimates, so neighboring ranks can have overlapping margins.

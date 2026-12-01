@@ -15,6 +15,9 @@ const atlasEnableApplePrivateCloud = bool.fromEnvironment(
   'ATLAS_ENABLE_APPLE_PRIVATE_CLOUD',
 );
 
+/// Compile-time gate for Route Builder & ALPR avoidance routing.
+const atlasEnableRouting = bool.fromEnvironment('ATLAS_ENABLE_ROUTING');
+
 /// Default public-domain U.S. topographic basemap tile template.
 const defaultBasemapTileUrl =
     'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
