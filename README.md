@@ -420,8 +420,23 @@ updates and cancellation without recording audio.
 ## Route planning
 
 Use the map’s **Build a route** button, or ask the assistant to route between
-places. Routes include alternatives, draggable stops, turn directions, and
-estimated directional ALPR/Flock exposure. Camera-aware options compare checked
-candidates and request footprint-avoidance detours within an explicit time limit.
+places. **Find initial routes** proposes road alternatives; selecting one checks
+its ALPR/Flock camera exposure. Valhalla excludes exposed road crossings
+and softly favors the selected roads while choosing departures and rejoining.
+Every candidate is checked against full camera clearance areas.
+Camera queries are cached over a wider corridor; newly discovered cameras can
+trigger further road searches within the selected detour time limit. Routes include
+draggable stops and turn directions. Unresolved camera areas remain marked on
+the best checked path instead of leaving a blank map.
 They cannot guarantee camera-free travel or determine lane-specific visibility.
 See [routing setup, behavior, and limitations](docs/routing.md).
+
+## iPhone workspace
+
+Phone windows use a map-first toolbar and one expandable workspace sheet.
+AI chat, address search, route-stop search, county selection, and external
+research open as full-screen views. Chat keeps its draft and reading position
+when returning to the map, and the composer stays above the keyboard.
+Property details and area CSV exports offer native sharing.
+
+See [iOS UX validation](docs/ios-ux.md) for device tests and remaining manual checks.

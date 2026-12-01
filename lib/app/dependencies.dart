@@ -239,7 +239,12 @@ final class AppDependencies {
             endpoint: routeCameraEndpoint,
           ),
         ),
-        geocoder: PhotonRouteGeocoder(client, endpoint: geocodingEndpoint),
+        geocoder: CountyRouteGeocoder(
+          searchAddresses: (query) => model.liveAddresses.search(query),
+          places: PhotonRouteGeocoder(client, endpoint: geocodingEndpoint),
+          stateCode: county.state?.displayAbbreviation ?? 'CA',
+          stateName: county.state?.name ?? 'California',
+        ),
       ),
       countyName: county.displayName,
       scanSources: ({sourceUrl, fieldOffset = 0, topic}) => discovery.inspect(

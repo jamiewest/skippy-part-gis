@@ -154,9 +154,9 @@ class _AreaSelectOverlayState extends State<AreaSelectOverlay> {
                 ),
               ),
             Positioned(
-              left: 16,
-              right: 16,
-              bottom: 24,
+              left: MediaQuery.paddingOf(context).left + 16,
+              right: MediaQuery.paddingOf(context).right + 16,
+              bottom: MediaQuery.paddingOf(context).bottom + 12,
               child: Center(
                 child: Material(
                   elevation: 3,

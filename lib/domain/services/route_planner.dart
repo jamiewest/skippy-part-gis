@@ -1,34 +1,48 @@
-import 'dart:math' as math;
-
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/domain/models/alpr_camera.dart';
 import 'package:riverside_atlas/domain/models/route_plan.dart';
 import 'package:riverside_atlas/domain/repositories/routing_repository.dart';
 import 'package:riverside_atlas/domain/services/route_exposure.dart';
-import 'package:riverside_atlas/domain/services/route_search_graph.dart';
 import 'package:riverside_atlas/domain/services/route_shaping.dart';
 
-/// Bounded graph search for efficient, camera-checked road alternatives.
+/// Propose routes, then let the road engine search with camera exclusions
+/// and a soft preference for the selected corridor.
 class RoutePlanner {
   RoutePlanner({required this.routing, required this.cameras});
   final RoutingRepository routing;
   final RouteCameraRepository cameras;
   static const exposure = RouteExposure();
-  static const maxAvoidancePasses = 10;
+  static const maxAvoidancePasses = 40;
   static const maxRetainedRoutes = 3;
+  final _observedCameras = <String, AlprCamera>{};
 
-  Future<RoutePlan> plan(
-    List<RouteStop> stops,
-    RouteOptions options, {
-    bool Function()? cancelled,
-    List<RouteShapingPoint> shapingPoints = const [],
-  }) async {
-    void checkCancelled() {
-      if (cancelled?.call() ?? false) {
-        throw const RoutingException('Route request cancelled.');
+  /// Keep readers already loaded on the map even if a later corridor query
+  /// comes from a lagging mirror or the user hides the camera layer.
+  bool rememberCameras(Iterable<AlprCamera> cameras) {
+    var changed = false;
+    for (final camera in cameras) {
+      if (validRouteCoordinate(camera.position)) {
+        final previous = _observedCameras[camera.sourceId];
+        if (previous != null &&
+            previous.position == camera.position &&
+            previous.direction == camera.direction &&
+            previous.isFlock == camera.isFlock) {
+          continue;
+        }
+        _observedCameras[camera.sourceId] = camera;
+        changed = true;
       }
     }
+    return changed;
+  }
 
+  Iterable<AlprCamera> get observedCameras => _observedCameras.values;
+
+  void _validate(
+    List<RouteStop> stops,
+    RouteOptions options,
+    List<RouteShapingPoint> shapingPoints,
+  ) {
     if (stops.length < 2 ||
         stops.length > 8 ||
         stops.any((s) => !validRouteCoordinate(s.position)) ||
@@ -40,184 +54,310 @@ class RoutePlanner {
       );
     }
     validateShapingPoints(shapingPoints, stops.length);
-    final protectedStops = [
-      ...stops,
-      for (final p in shapingPoints) RouteStop(p.snap.label, p.snap.position),
-    ];
-    final candidates =
+  }
+
+  void _checkCancelled(bool Function()? cancelled) {
+    if (cancelled?.call() ?? false) {
+      throw const RoutingException('Route request cancelled.');
+    }
+  }
+
+  Future<RoutePlan> propose(
+    List<RouteStop> stops,
+    RouteOptions options, {
+    bool Function()? cancelled,
+    List<RouteShapingPoint> shapingPoints = const [],
+  }) async {
+    _validate(stops, options, shapingPoints);
+    _checkCancelled(cancelled);
+    final paths =
         (await routing.routes(stops, shapingPoints: shapingPoints))
             .map((p) => constrainRoutePath(p, shapingPoints))
             .whereType<RoutePath>()
-            .toList();
-    checkCancelled();
-    if (candidates.isEmpty) {
+            .toList()
+          ..sort((a, b) => a.seconds.compareTo(b.seconds));
+    _checkCancelled(cancelled);
+    if (paths.isEmpty) {
       throw const RoutingException('No road route was returned.');
     }
-    candidates.sort((a, b) => a.seconds.compareTo(b.seconds));
-    final baseline = candidates.first.seconds;
-    final ceiling = baseline + options.maxDetourMinutes * 60;
-    final graph = RouteSearchGraph();
-    for (final path in candidates) {
-      graph.add(path);
-    }
-    final known = <String, AlprCamera>{};
-    final excluded = <String, AlprCamera>{};
-    final notices = <String>{RouteExposure.note};
-    var complete = true;
-    var checkedAt = DateTime.now().toUtc();
-    List<AssessedRoute> assessed = [];
-    var needsCameraQuery = true;
-    var widening = 0;
+    return RoutePlan(
+      routes: paths
+          .take(maxRetainedRoutes)
+          .map((p) => AssessedRoute(p, const [])),
+      cameras: const [],
+      baselineSeconds: paths.first.seconds,
+      cameraQueryComplete: false,
+      constraintsSatisfied: false,
+      cameraCheckedAt: DateTime.now().toUtc(),
+      isProposal: true,
+      notices: [
+        for (final path in paths) ...path.notices,
+        'Choose a route to check cameras and search for local detours. Camera coverage has not been checked.',
+      ],
+    );
+  }
 
-    for (var pass = 0; pass <= maxAvoidancePasses; pass++) {
-      checkCancelled();
-      if (needsCameraQuery) {
-        final snapshot = await cameras.along(graph.paths);
-        checkCancelled();
-        checkedAt = snapshot.fetchedAt;
-        complete = complete && snapshot.complete;
-        if (snapshot.notice != null) notices.add(snapshot.notice!);
-        for (final camera in snapshot.cameras) {
-          if (options.cameraFilter == RouteCameraFilter.all || camera.isFlock) {
-            known[camera.sourceId] = camera;
-          }
-        }
-        needsCameraQuery = false;
-      }
-      assessed = graph.paths
-          .map((path) => exposure.assess(path, known.values))
-          .toList();
-      if (!complete ||
-          options.preference == RoutePreference.fastest ||
-          pass == maxAvoidancePasses) {
-        break;
-      }
+  /// Used for an explicitly committed street edit or a programmatic trip.
+  /// The interactive builder calls propose, waits for selection, then refine.
+  Future<RoutePlan> plan(
+    List<RouteStop> stops,
+    RouteOptions options, {
+    bool Function()? cancelled,
+    List<RouteShapingPoint> shapingPoints = const [],
+  }) async {
+    final proposal = await propose(
+      stops,
+      options,
+      cancelled: cancelled,
+      shapingPoints: shapingPoints,
+    );
+    return refine(
+      stops,
+      options,
+      proposal.routes.first.path,
+      cancelled: cancelled,
+      shapingPoints: shapingPoints,
+    );
+  }
 
-      final before = excluded.length;
-      for (final route in assessed.where((r) => r.path.seconds <= ceiling)) {
-        for (final hit in route.hits) {
-          excluded[hit.camera.sourceId] = hit.camera;
-        }
-      }
-      final successful = assessed
-          .where((r) => r.hits.isEmpty && r.path.seconds <= ceiling)
-          .toList();
-      List<List<LatLng>> deviations = const [];
-      if (successful.isNotEmpty) {
-        final branch = graph.nextBranch(successful, protectedStops);
-        if (branch == null) break;
-        deviations = branch;
-      } else if (excluded.length == before) {
-        // A duplicate path is a reason to broaden the search, not give up.
-        if (widening == 2) break;
-        widening++;
-      }
-      try {
-        final detours = await routing.routes(
-          stops,
-          preferLocalRoads: true,
-          shapingPoints: shapingPoints,
-          excludePolygons: [
-            for (final camera in excluded.values)
-              _exclusion(camera, widening, protectedStops),
-            ...deviations,
-          ],
-        );
-        checkCancelled();
-        for (final candidate in detours) {
-          final path = constrainRoutePath(candidate, shapingPoints);
-          if (path == null) continue;
-          if (graph.add(path, deviations: deviations)) {
-            needsCameraQuery = true;
-          }
-        }
-      } on RoutingException catch (error) {
-        checkCancelled();
-        // One blocked branch does not invalidate other graph branches.
-        if (successful.isNotEmpty) continue;
-        notices.add('Avoidance search stopped: ${error.message}');
-        break;
-      } catch (_) {
-        checkCancelled();
-        notices.add(
-          'Avoidance request failed; only the checked candidates are shown.',
-        );
-        break;
-      }
-    }
-    var eligible = assessed
-        .where((r) => r.path.seconds <= ceiling + 0.01)
-        .toList();
-    eligible.sort((a, b) {
-      if (complete && options.preference != RoutePreference.fastest) {
-        final count = a.hits.length.compareTo(b.hits.length);
-        if (count != 0) return count;
-      }
-      final time = a.path.seconds.compareTo(b.path.seconds);
-      return time != 0 ? time : a.path.meters.compareTo(b.path.meters);
-    });
-    if (complete && options.preference != RoutePreference.fastest) {
-      final successful = eligible.where((r) => r.hits.isEmpty).toList();
-      if (successful.isNotEmpty) eligible = successful;
-    }
-    eligible = eligible.take(maxRetainedRoutes).toList();
-    final strict = options.preference == RoutePreference.avoidMappedCoverage;
-    final satisfied =
-        options.preference == RoutePreference.fastest ||
-        (complete && (!strict || eligible.first.hits.isEmpty));
-    if (!complete) {
-      notices.add(
-        'Camera analysis is incomplete. These are ordinary route candidates; '
-        'camera avoidance has not been established.',
+  Future<RoutePlan> refine(
+    List<RouteStop> stops,
+    RouteOptions options,
+    RoutePath selected, {
+    double? baselineSeconds,
+    bool Function()? cancelled,
+    List<RouteShapingPoint> shapingPoints = const [],
+    void Function(RoutePlan plan, String message)? onProgress,
+  }) async {
+    _validate(stops, options, shapingPoints);
+    final constrained = constrainRoutePath(selected, shapingPoints);
+    if (constrained == null) {
+      throw const RoutingException(
+        'The selected route no longer follows your chosen streets.',
       );
-    } else if (strict && !satisfied) {
+    }
+    final baseline = baselineSeconds ?? selected.seconds;
+    if (!baseline.isFinite || baseline < 0) {
+      throw const RoutingException('Invalid selected-route travel time.');
+    }
+    final ceiling = baseline + options.maxDetourMinutes * 60;
+    final known = <String, AlprCamera>{};
+    final notices = <String>{exposureNote, ...constrained.notices};
+    final candidates = <_DetourCandidate>[_DetourCandidate(constrained)];
+    final seen = <String>{routeGeometryKey(constrained)};
+    var checkedAt = DateTime.now().toUtc();
+    var attempts = 0;
+    var cameraRevision = 0;
+    final blockedCrossings = <LatLng>[];
+
+    void mergeCamera(AlprCamera camera) {
+      final previous = known[camera.sourceId];
+      if ((options.cameraFilter == RouteCameraFilter.all || camera.isFlock) &&
+          (previous == null ||
+              previous.position != camera.position ||
+              previous.direction != camera.direction ||
+              previous.isFlock != camera.isFlock)) {
+        known[camera.sourceId] = camera;
+        cameraRevision++;
+      }
+    }
+
+    void mergeObserved() {
+      for (final camera in observedCameras) {
+        mergeCamera(camera);
+      }
+    }
+
+    // Ranking repeatedly compares the same paths. Recompute geometry only
+    // when the known camera inventory changes, including partial queries.
+    AssessedRoute assess(_DetourCandidate candidate) {
+      if (candidate.cameraRevision != cameraRevision) {
+        candidate.assessment = exposure.assess(candidate.path, known.values);
+        candidate.cameraRevision = cameraRevision;
+      }
+      return candidate.assessment!;
+    }
+
+    void excludeHits(_DetourCandidate candidate) {
+      for (final point in exposure.blockingPoints(assess(candidate))) {
+        if (!blockedCrossings.any((p) => const Distance()(p, point) < 3)) {
+          blockedCrossings.add(point);
+        }
+      }
+    }
+
+    _DetourCandidate best() {
+      mergeObserved();
+      final ranked = [...candidates]
+        ..sort((a, b) {
+          if (a.complete != b.complete) return a.complete ? -1 : 1;
+          final hits = assess(a).hits.length.compareTo(assess(b).hits.length);
+          if (hits != 0) return hits;
+          return a.path.seconds.compareTo(b.path.seconds);
+        });
+      return ranked.first;
+    }
+
+    RoutePlan result(_DetourCandidate candidate) {
+      mergeObserved();
+      final route = assess(candidate);
+      return RoutePlan(
+        routes: [route],
+        cameras: known.values,
+        baselineSeconds: baseline,
+        cameraQueryComplete: candidate.complete,
+        constraintsSatisfied:
+            options.preference == RoutePreference.fastest ||
+            (candidate.complete &&
+                (options.preference == RoutePreference.lowerExposure ||
+                    route.hits.isEmpty)),
+        cameraCheckedAt: candidate.checkedAt ?? checkedAt,
+        notices: notices,
+      );
+    }
+
+    Future<void> check(_DetourCandidate candidate) async {
+      _checkCancelled(cancelled);
+      onProgress?.call(
+        result(best()),
+        'Checking cameras on ${attempts == 0 ? 'the selected route' : 'detour $attempts'}…',
+      );
+      final snapshot = await cameras.along([candidate.path]);
+      _checkCancelled(cancelled);
+      checkedAt = snapshot.fetchedAt;
+      candidate.complete = snapshot.complete;
+      candidate.checkedAt = snapshot.fetchedAt;
+      if (snapshot.notice != null) notices.add(snapshot.notice!);
+      for (final camera in snapshot.cameras) {
+        mergeCamera(camera);
+      }
+      mergeObserved();
+      excludeHits(candidate);
+    }
+
+    await check(candidates.first);
+    final tried = <(int, bool)>{};
+    final rejected = <String, int>{};
+    void reject(String reason) =>
+        rejected.update(reason, (n) => n + 1, ifAbsent: () => 1);
+    if (options.preference != RoutePreference.fastest) {
+      while (attempts < maxAvoidancePasses) {
+        _checkCancelled(cancelled);
+        final currentBest = best();
+        if (currentBest.complete && assess(currentBest).hits.isEmpty) break;
+        excludeHits(currentBest);
+        if (blockedCrossings.isEmpty) break;
+        // The public provider caps polygon perimeter and vertex count. Send
+        // road exclusion locations on exposed crossings, retaining each one.
+        // Still assess each candidate against ALL full camera footprints;
+        // another road through the same footprint adds another road block.
+        // Try the preferred corridor, then ordinary costing if it is too slow,
+        // unavailable, or the server cannot apply the soft preference.
+        bool prefer;
+        if (tried.add((blockedCrossings.length, true))) {
+          prefer = true;
+        } else if (tried.add((blockedCrossings.length, false))) {
+          prefer = false;
+          notices.add(
+            'Retried without the selected-road preference; exposed-road exclusions and chosen streets remain mandatory.',
+          );
+        } else {
+          break; // Do not repeat identical requests up to the budget.
+        }
+        final exclusions = List<LatLng>.of(blockedCrossings);
+        attempts++;
+        onProgress?.call(
+          result(currentBest),
+          'Route search $attempts/$maxAvoidancePasses · avoiding ${exclusions.length} exposed road crossings · checking ${known.length} known cameras · ${prefer ? 'favoring the selected roads' : 'checking other road options'}…',
+        );
+        try {
+          final paths = await routing.routes(
+            stops,
+            shapingPoints: shapingPoints,
+            preferredShape: prefer ? selected.points : const [],
+            excludeLocations: exclusions,
+          );
+          _checkCancelled(cancelled);
+          if (paths.isEmpty) reject('no road alternatives returned');
+          for (final raw in paths) {
+            notices.addAll(raw.notices);
+            final path = constrainRoutePath(raw, shapingPoints);
+            if (path == null) {
+              reject('did not follow chosen streets');
+              continue;
+            }
+            if (path.seconds > ceiling + 0.01) {
+              reject('exceeded the detour time limit');
+              continue;
+            }
+            if (!seen.add(routeGeometryKey(path))) {
+              reject('repeated an already checked route');
+              continue;
+            }
+            final candidate = _DetourCandidate(path);
+            candidates.add(candidate);
+            await check(candidate);
+            if (!candidate.complete) reject('camera check incomplete');
+            final checked = best();
+            onProgress?.call(
+              result(checked),
+              '${assess(checked).hits.length} camera areas remain after $attempts road searches',
+            );
+            if (checked.complete && assess(checked).hits.isEmpty) break;
+          }
+        } on RoutingException catch (error) {
+          _checkCancelled(cancelled);
+          notices.add('Road search unavailable: ${error.message}');
+        } catch (_) {
+          _checkCancelled(cancelled);
+          notices.add(
+            'A road search request failed. Retry when the service is available.',
+          );
+        }
+      }
+    }
+    if (rejected.isNotEmpty) {
       notices.add(
-        'No candidate met mapped-camera avoidance within the detour limit. '
-        'The displayed routes do not satisfy that request.',
+        'Search results: ${rejected.entries.map((e) => '${e.value} ${e.key}').join('; ')}.',
+      );
+    }
+    _checkCancelled(cancelled);
+    final winner = best();
+    if (!winner.complete) {
+      notices.add(
+        'Camera coverage could not be verified. The selected route remains visible; retry the check.',
+      );
+    } else if (assess(winner).hits.isNotEmpty &&
+        options.preference != RoutePreference.fastest) {
+      notices.add(
+        'No checked route avoided every camera within the detour limit. '
+        'The best checked route remains visible with remaining camera areas marked. Increase the detour limit or choose another initial route.',
       );
     }
     notices.add(
-      'Searched the road graph with up to $maxAvoidancePasses neighborhood and '
-      'camera-avoidance requests; kept up to $maxRetainedRoutes of the most efficient '
-      'checked candidates. This is not an exhaustive search. '
-      'Exclusions can remove both directions of '
-      'a road that crosses a footprint. Travel times are estimates, not live traffic.',
+      'Tried $attempts road searches (up to $maxAvoidancePasses per search). '
+      'The selected roads are a soft preference; the road engine chooses departures and rejoining. '
+      'Every request retains exposed-road exclusions, stops, and chosen streets. '
+      'Each candidate is checked against all known cameras and its new corridor. This is not an exhaustive search. Times are estimates, not live traffic.',
     );
-    if (options.cameraFilter == RouteCameraFilter.flock) {
-      notices.add(
-        'Only readers explicitly identified as Flock were assessed; unknown vendors were not included.',
-      );
-    }
-    return RoutePlan(
-      routes: eligible,
-      cameras: known.values,
-      baselineSeconds: baseline,
-      cameraQueryComplete: complete,
-      constraintsSatisfied: satisfied,
-      cameraCheckedAt: checkedAt,
-      notices: notices,
-    );
+    return result(winner);
   }
 
-  /// Broaden only the search exclusion, never the reported camera footprint.
-  /// Leave room around stops so a wider buffer does not swallow a destination.
-  List<LatLng> _exclusion(
-    AlprCamera camera,
-    int widening,
-    List<RouteStop> stops,
-  ) {
-    if (widening == 0) return exposure.footprint(camera);
-    const distance = Distance();
-    final nearestStop = stops
-        .map((s) => distance.as(LengthUnit.Meter, camera.position, s.position))
-        .reduce(math.min);
-    final radius = math.min(widening == 1 ? 200.0 : 350.0, nearestStop - 40);
-    if (radius < RouteExposure.unknownRadiusMeters) {
-      return exposure.footprint(camera);
-    }
-    return [
-      for (var i = 0; i < 32; i++)
-        distance.offset(camera.position, radius, i * 360 / 32),
-    ];
-  }
+  static const exposureNote = RouteExposure.note;
 }
+
+class _DetourCandidate {
+  _DetourCandidate(this.path);
+  final RoutePath path;
+  DateTime? checkedAt;
+  bool complete = false;
+  int cameraRevision = -1;
+  AssessedRoute? assessment;
+}
+
+String routeGeometryKey(RoutePath path) => path.points
+    .map(
+      (p) =>
+          '${p.latitude.toStringAsFixed(6)},${p.longitude.toStringAsFixed(6)}',
+    )
+    .join(';');

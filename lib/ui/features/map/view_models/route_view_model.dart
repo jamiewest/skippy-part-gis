@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/domain/models/route_plan.dart';
+import 'package:riverside_atlas/domain/models/alpr_camera.dart';
 import 'package:riverside_atlas/domain/repositories/routing_repository.dart';
 import 'package:riverside_atlas/domain/services/route_planner.dart';
 import 'package:riverside_atlas/domain/services/route_shaping.dart';
@@ -20,6 +21,8 @@ class RouteViewModel extends ChangeNotifier {
   bool panelOpen = false;
   bool busy = false;
   String? error;
+  String? searchProgress;
+  bool get awaitingRouteSelection => plan?.isProposal == true;
   int _generation = 0;
   bool _disposed = false;
   List<RouteShapingPoint> _shapingPoints = [];
@@ -48,6 +51,7 @@ class RouteViewModel extends ChangeNotifier {
   bool get canShape =>
       !busy &&
       !dragging &&
+      !awaitingRouteSelection &&
       selected != null &&
       pickingStop == null &&
       planner.routing is RouteRoadSnapRepository;
@@ -295,11 +299,79 @@ class RouteViewModel extends ChangeNotifier {
   LatLng? focusedManeuver;
   AssessedRoute? get selected => plan?.routes.elementAtOrNull(selectedIndex);
   bool get selectedConstraintsSatisfied =>
-      options.preference == RoutePreference.fastest ||
-      (plan?.cameraQueryComplete == true &&
-          (options.preference != RoutePreference.avoidMappedCoverage ||
-              selected?.hits.isEmpty == true));
+      !awaitingRouteSelection &&
+      (options.preference == RoutePreference.fastest ||
+          (plan?.cameraQueryComplete == true &&
+              (options.preference != RoutePreference.avoidMappedCoverage ||
+                  selected?.hits.isEmpty == true)));
   bool get ready => _stops.every((stop) => stop != null) && !busy;
+
+  String get statusMessage {
+    if (busy) return searchProgress ?? 'Finding initial road routes…';
+    if (error != null) return error!;
+    final result = plan;
+    if (awaitingRouteSelection) {
+      return 'Choose a route below to check cameras and find local detours.';
+    }
+    if (result != null &&
+        !selectedConstraintsSatisfied &&
+        result.routes.isNotEmpty) {
+      return result.cameraQueryComplete
+          ? '${selected?.hits.length ?? 0} camera areas remain. Increase the detour limit or choose another route.'
+          : 'Camera coverage is unverified. Retry the selected route check.';
+    }
+    if (result != null && result.routes.isEmpty) {
+      return result.cameraQueryComplete
+          ? 'No route found outside camera clearance areas. Increase the detour limit or change stops.'
+          : 'Camera coverage could not be checked. Retry routing.';
+    }
+    if (result != null) return '${result.routes.length} route options ready';
+    return '${_stops.whereType<RouteStop>().length} of ${_stops.length} stops selected';
+  }
+
+  /// Newly visible readers must also invalidate an already drawn route.
+  void observeCameras(Iterable<AlprCamera> cameras) {
+    if (_disposed || cameras.isEmpty) return;
+    if (!planner.rememberCameras(cameras)) return;
+    final previous = plan;
+    if (previous == null) return;
+    final known = <String, AlprCamera>{
+      for (final camera in previous.cameras) camera.sourceId: camera,
+      for (final camera in planner.observedCameras)
+        if (options.cameraFilter == RouteCameraFilter.all || camera.isFlock)
+          camera.sourceId: camera,
+    };
+    final routes = previous.routes
+        .map((route) => RoutePlanner.exposure.assess(route.path, known.values))
+        .toList();
+    final selectedPath = selected?.path;
+    plan = RoutePlan(
+      routes: routes,
+      cameras: known.values,
+      baselineSeconds: previous.baselineSeconds,
+      cameraQueryComplete: previous.cameraQueryComplete,
+      constraintsSatisfied:
+          !previous.isProposal &&
+          routes.isNotEmpty &&
+          (options.preference == RoutePreference.fastest ||
+              (previous.cameraQueryComplete &&
+                  (options.preference != RoutePreference.avoidMappedCoverage ||
+                      routes.first.hits.isEmpty))),
+      isProposal: previous.isProposal,
+      cameraCheckedAt: previous.cameraCheckedAt,
+      notices: [
+        ...previous.notices,
+        if (routes.any((r) => r.hits.isNotEmpty) &&
+            previous.routes.every((r) => r.hits.isEmpty))
+          'A newly loaded map camera intersects the route. Retry camera detours.',
+      ],
+    );
+    selectedIndex = math.max(
+      0,
+      routes.indexWhere((r) => identical(r.path, selectedPath)),
+    );
+    notifyListeners();
+  }
 
   void showPanel(bool value) {
     panelOpen = value;
@@ -331,9 +403,18 @@ class RouteViewModel extends ChangeNotifier {
   }
 
   void setStop(int index, RouteStop? stop) {
-    if (index < 0 || index >= _stops.length) return;
+    if (_disposed || index < 0 || index >= _stops.length) return;
     _stops[index] = stop;
     _invalidate();
+  }
+
+  /// A search belongs to the current stop arrangement, not the widget that
+  /// opened it. Keyboard/layout rebuilds can dispose that widget on iPhone.
+  ValueChanged<RouteStop> stopSelection(int index) {
+    final generation = _generation;
+    return (stop) {
+      if (!_disposed && generation == _generation) setStop(index, stop);
+    };
   }
 
   void addStop() {
@@ -372,6 +453,7 @@ class RouteViewModel extends ChangeNotifier {
       _undo.clear();
     }
     busy = false;
+    searchProgress = null;
     plan = null;
     error = null;
     focusedManeuver = null;
@@ -388,6 +470,7 @@ class RouteViewModel extends ChangeNotifier {
     _endEdit();
     ++_generation;
     busy = false;
+    searchProgress = null;
     notifyListeners();
   }
 
@@ -407,6 +490,7 @@ class RouteViewModel extends ChangeNotifier {
     pickingStop = null;
     plan = null;
     error = null;
+    searchProgress = null;
     focusedManeuver = null;
     if (_stops.any((stop) => stop == null)) {
       error = 'Choose a location for every stop.';
@@ -416,7 +500,7 @@ class RouteViewModel extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final result = await planner.plan(
+      final result = await planner.propose(
         _stops.cast<RouteStop>().toList(),
         options,
         shapingPoints: _shapingPoints,
@@ -442,7 +526,7 @@ class RouteViewModel extends ChangeNotifier {
     }
   }
 
-  void select(int index) {
+  Future<void> select(int index) async {
     if (busy ||
         dragging ||
         plan == null ||
@@ -454,6 +538,53 @@ class RouteViewModel extends ChangeNotifier {
     focusedManeuver = null;
     ++cameraRevision;
     notifyListeners();
+    if (awaitingRouteSelection) await checkSelectedRoute();
+  }
+
+  Future<void> checkSelectedRoute() async {
+    final path = selected?.path;
+    if (_disposed || busy || dragging || path == null) return;
+    final baseline = awaitingRouteSelection
+        ? path.seconds
+        : plan!.baselineSeconds;
+    final generation = ++_generation;
+    busy = true;
+    error = null;
+    searchProgress = 'Checking the selected route for cameras…';
+    notifyListeners();
+    try {
+      final result = await planner.refine(
+        _stops.cast<RouteStop>().toList(),
+        options,
+        path,
+        baselineSeconds: baseline,
+        shapingPoints: _shapingPoints,
+        cancelled: () => _disposed || generation != _generation,
+        onProgress: (progress, message) {
+          if (_disposed || generation != _generation) return;
+          plan = progress;
+          selectedIndex = 0;
+          searchProgress = message;
+          notifyListeners();
+        },
+      );
+      if (_disposed || generation != _generation) return;
+      plan = result;
+      selectedIndex = 0;
+      ++cameraRevision;
+    } catch (e) {
+      if (!_disposed && generation == _generation) {
+        error = e is RoutingException
+            ? e.message
+            : 'Camera detour search failed. The route is still available to retry.';
+      }
+    } finally {
+      if (!_disposed && generation == _generation) {
+        busy = false;
+        searchProgress = null;
+        notifyListeners();
+      }
+    }
   }
 
   void focusManeuver(LatLng point) {

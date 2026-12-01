@@ -39,6 +39,7 @@ void main() {
       final model = buildFakeMapViewModel(routing: routing);
       addTearDown(model.dispose);
       await routing.calculate(stops: testStops);
+      await routing.select(0);
       await tester.pumpWidget(
         MaterialApp(
           theme: AtlasTheme.light,
@@ -176,6 +177,7 @@ void main() {
     final model = buildFakeMapViewModel(routing: routing);
     addTearDown(model.dispose);
     await routing.calculate(stops: testStops);
+    await routing.select(0);
     routing.showPanel(false);
     await tester.pumpWidget(
       MaterialApp(

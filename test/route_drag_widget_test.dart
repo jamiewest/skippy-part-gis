@@ -31,6 +31,7 @@ void main() {
             stops: testStops,
             settings: const RouteOptions(preference: RoutePreference.fastest),
           );
+          await model.select(0);
           model.showPanel(false);
           final controller = MapController();
           await tester.pumpWidget(
@@ -97,6 +98,7 @@ void main() {
         stops: testStops,
         settings: const RouteOptions(preference: RoutePreference.fastest),
       );
+      await model.select(0);
       model.showPanel(false);
       final controller = MapController();
       var editable = true;
@@ -173,6 +175,7 @@ void main() {
       stops: testStops,
       settings: const RouteOptions(preference: RoutePreference.fastest),
     );
+    await model.select(0);
     model.showPanel(false);
     final controller = MapController();
     await tester.pumpWidget(

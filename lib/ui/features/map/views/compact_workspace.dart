@@ -15,10 +15,7 @@ class _CompactWorkspace extends StatefulWidget {
     required this.onAddressSelected,
     required this.onPlaceSelected,
     required this.enableBaseMap,
-    required this.webSearch,
-    required this.googleSearchViewBuilder,
     required this.onWebSearch,
-    required this.onCloseWebSearch,
     this.onOpenSettings,
     this.onOpenAbout,
   });
@@ -38,10 +35,7 @@ class _CompactWorkspace extends StatefulWidget {
   final ValueChanged<Address> onAddressSelected;
   final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final bool enableBaseMap;
-  final _WebSearchRequest? webSearch;
-  final GoogleSearchViewBuilder? googleSearchViewBuilder;
-  final ValueChanged<_WebSearchRequest> onWebSearch;
-  final VoidCallback onCloseWebSearch;
+  final ValueChanged<Uri> onWebSearch;
 
   final VoidCallback? onAssistant;
   @override
@@ -278,23 +272,6 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
     _search();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => widget.searchFocus.requestFocus(),
-    );
-  }
-
-  void _web(_WebSearchRequest request) {
-    Navigator.of(context).push<void>(
-      WorkspaceLayout.route(
-        context,
-        builder: (context) => Scaffold(
-          body: SafeArea(
-            child: _buildWebSearchPanel(
-              request,
-              widget.googleSearchViewBuilder,
-              () => Navigator.of(context).pop(),
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -604,7 +581,7 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
       children: [
         _SelectionCard(
           viewModel: model,
-          onWebSearch: _web,
+          onWebSearch: widget.onWebSearch,
           compact: true,
           onAssistant: widget.onAssistant,
         ),
@@ -815,12 +792,14 @@ class _CompactWorkspaceState extends State<_CompactWorkspace> {
         const Text('Source'),
         SelectableText(overlay.service.uri.toString()),
         TextButton.icon(
-          onPressed: () => _web(
-            _WebSearchRequest(
-              query: overlay.service.uri.toString(),
-              searchSubject: 'Layer source',
-            ),
-          ),
+          onPressed: () {
+            final uri = overlay.service.uri;
+            widget.onWebSearch(
+              uri.scheme == 'https'
+                  ? uri
+                  : googleResearchUri(uri.toString()),
+            );
+          },
           icon: const Icon(Icons.travel_explore),
           label: const Text('Research source'),
         ),

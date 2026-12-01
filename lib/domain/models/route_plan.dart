@@ -44,7 +44,7 @@ class RouteShapingPoint {
 @immutable
 class RouteOptions {
   const RouteOptions({
-    this.preference = RoutePreference.lowerExposure,
+    this.preference = RoutePreference.avoidMappedCoverage,
     this.cameraFilter = RouteCameraFilter.all,
     this.maxDetourMinutes = 15,
   });
@@ -76,11 +76,14 @@ class RoutePath {
     required this.seconds,
     Iterable<int> legEndIndices = const [],
     Map<int, double> shapingPositions = const {},
+    Iterable<String> notices = const [],
   }) : points = List.unmodifiable(points),
        maneuvers = List.unmodifiable(maneuvers),
        legEndIndices = List.unmodifiable(legEndIndices),
-       shapingPositions = Map.unmodifiable(shapingPositions);
+       shapingPositions = Map.unmodifiable(shapingPositions),
+       notices = List.unmodifiable(notices);
   final List<LatLng> points;
+  final List<String> notices;
   final List<RouteManeuver> maneuvers;
   final List<int> legEndIndices;
 
@@ -137,9 +140,13 @@ class RoutePlan {
     required this.constraintsSatisfied,
     required this.cameraCheckedAt,
     required Iterable<String> notices,
+    this.isProposal = false,
   }) : routes = List.unmodifiable(routes),
        cameras = List.unmodifiable(cameras),
        notices = List.unmodifiable(notices);
+
+  /// Ordinary routes awaiting an explicit selection and camera check.
+  final bool isProposal;
   final List<AssessedRoute> routes;
   final List<AlprCamera> cameras;
   final double baselineSeconds;

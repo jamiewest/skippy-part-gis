@@ -13,6 +13,7 @@ RoutePath testRoute({double seconds = 100, List<LatLng>? points}) {
   final shape = points ?? [routePoint(-200, 50), routePoint(200, 50)];
   return RoutePath(
     points: shape,
+    legEndIndices: [shape.length - 1],
     meters: 400,
     seconds: seconds,
     maneuvers: [
@@ -56,16 +57,24 @@ class FakeRouting implements RoutingRepository {
   FakeRouting(this.responses);
   final List<List<RoutePath>> responses;
   final List<List<List<LatLng>>> exclusions = [];
+  final roadExclusions = <List<LatLng>>[];
   final List<bool> localRoadRequests = [];
+  final preferredShapes = <List<LatLng>>[];
+  final shapingRequests = <List<RouteShapingPoint>>[];
   int calls = 0;
   @override
   Future<List<RoutePath>> routes(
     List<RouteStop> stops, {
     List<List<LatLng>> excludePolygons = const [],
+    List<LatLng> excludeLocations = const [],
     bool preferLocalRoads = false,
     List<RouteShapingPoint> shapingPoints = const [],
+    List<LatLng> preferredShape = const [],
   }) async {
     exclusions.add(excludePolygons);
+    roadExclusions.add(excludeLocations);
+    preferredShapes.add(preferredShape);
+    shapingRequests.add(shapingPoints);
     localRoadRequests.add(preferLocalRoads);
     return List.of(responses[math.min(calls++, responses.length - 1)]);
   }

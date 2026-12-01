@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:riverside_atlas/app/atlas_info.dart';
 import 'package:riverside_atlas/data/services/app_preferences.dart';
+import 'package:riverside_atlas/data/services/assistant_settings_store.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/gis_map_view_model.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/workspace_layout.dart';
 import 'package:riverside_atlas/ui/features/settings/about_page.dart';
@@ -242,10 +243,17 @@ class SettingsPage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
-                  'The assistant stays closed until opened. Cloud providers '
-                  'ask permission before sending a prompt, exclude parcel '
-                  'owner values from automatic context, and keep macOS API '
-                  'keys in memory only (never reading the login Keychain).',
+                  AssistantSettingsStore.sessionKeysOnly
+                      ? 'The assistant stays closed until opened. Cloud providers '
+                            'ask permission before sending a prompt, exclude '
+                            'parcel owner values from automatic context, and '
+                            'keep API keys in memory only (never reading the '
+                            'login Keychain).'
+                      : 'The assistant stays closed until opened. Cloud providers '
+                            'ask permission before sending a prompt, exclude '
+                            'parcel owner values from automatic context, and '
+                            'store any entered API key locally in the device '
+                            'Keychain until cleared.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

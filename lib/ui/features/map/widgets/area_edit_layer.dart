@@ -97,8 +97,8 @@ class _AreaEditLayerState extends State<AreaEditLayer> {
     final colors = Theme.of(context).colorScheme;
     return Marker(
       point: point,
-      width: 44,
-      height: 44,
+      width: 48,
+      height: 48,
       rotate: true,
       child: Tooltip(
         message: label,

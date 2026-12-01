@@ -60,7 +60,9 @@ void main() {
         (await call('search_route_places', {'query': 'Start'}))['places'],
         hasLength(2),
       );
-      final result = await call('plan_route', arguments());
+      final proposal = await call('plan_route', arguments());
+      expect(proposal['status'], 'awaiting_route_selection');
+      final result = await call('select_route', {'index': 0});
       expect(result['status'], 'ready');
       expect(routing.panelOpen, isTrue);
       expect(routing.selected!.path.seconds, 200);
@@ -123,6 +125,7 @@ void main() {
       );
       old.dispose();
       await call('plan_route', {...arguments(), 'preference': 'fastest'});
+      await call('select_route', {'index': 0});
       routing.beginRouteDrag(0.5);
       routing.updateRouteDrag(routePoint(0, 200), 50);
       final pending = await call('get_route');
@@ -133,7 +136,10 @@ void main() {
       expect(committed['status'], 'ready');
       expect(committed['cameraCheckPending'], isFalse);
       expect(committed['shapingPoints'], hasLength(1));
-      expect(committed['detourBaseline'], 'fastest_through_chosen_streets');
+      expect(
+        committed['detourBaseline'],
+        'selected_route_through_chosen_streets',
+      );
     },
   );
 }

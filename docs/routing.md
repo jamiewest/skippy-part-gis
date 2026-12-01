@@ -2,9 +2,11 @@
 
 Open **Build a route** (the route icon on the map). Choose addresses, places,
 coordinates, or use each stop's pin button to pick on the map. Add, remove,
-reorder, or reverse up to eight stops. Build the route, select alternatives,
-click directions to locate a maneuver, and drag numbered map markers to
-recalculate. Copy directions includes the coverage limitations.
+reorder, or reverse up to eight stops. Tap **Find initial routes** to display
+road alternatives without waiting for camera checks. Select a route card or
+**Use selected route** to check that route and search for local camera detours.
+Progress and remaining camera areas stay visible while the search runs. Click
+directions to locate a maneuver, and drag numbered map markers to recalculate. Copy directions includes the coverage limitations.
 
 ## Drag a route onto another street
 
@@ -22,9 +24,10 @@ Up to eight shaping points can be used alongside the existing eight stops.
 
 Chosen streets remain mandatory even when they cross mapped camera coverage.
 The maximum detour applies beyond the fastest route through those streets;
-unmet avoidance and incomplete camera queries remain visible. Camera failures
-keep the new route with unverified coverage. A snapping or routing failure
-keeps the previous route. Escape or pointer cancellation cancels a drag.
+unmet avoidance and incomplete camera queries remain visible. The best checked
+route stays on the map with remaining camera areas marked, even when strict
+avoidance cannot be satisfied. Unverified routes are labeled explicitly.
+A snapping or routing failure keeps the previous route. Escape or pointer cancellation cancels a drag.
 
 Snapping uses the nearest eligible road within 24 screen pixels and at most
 75 meters. Zoom in to distinguish nearby roads. A route must follow the chosen
@@ -45,6 +48,15 @@ The assistant uses the same planner and state. For example:
 > Route me from Riverside City Hall to the Riverside Municipal Airport, avoid
 > mapped ALPR coverage, and allow up to 15 extra minutes.
 
+Numbered address searches first check the current county address records,
+then Photon. House numbers are preserved, and street-only or different-house
+Photon results are rejected. Include a city or ZIP to distinguish matches;
+if no numbered match exists, pick the exact location on the map. Street
+suffixes are normalized for county prefix searches. Editing a stop retains
+its full address, and changing search text invalidates older results. Selected
+results are saved before search closes, independently of keyboard-driven panel
+rebuilds. A persistent status line shows saved stop count, routing progress,
+errors, and when no route meets avoidance.
 Place searches return candidates; ambiguous addresses need clarification.
 Routing supports driving on roads, with estimated travel times. This is a
 route planner, not live GPS navigation, voice guidance, or live traffic.
@@ -55,9 +67,11 @@ route planner, not live GPS navigation, voice guidance, or live traffic.
   estimated camera exposure when the camera query succeeds.
 - **Lower camera exposure:** minimizes the number of intersected camera
   footprints among checked candidates within the detour limit, then travel time.
-- **Avoid mapped coverage:** requires zero footprint intersections and a
-  completed camera query within the detour limit. If no candidate qualifies,
-  the panel and assistant explicitly say the request was not satisfied.
+- **Avoid mapped coverage (default):** requires zero footprint intersections and a
+  completed camera query within the detour limit to report success. If no
+  candidate qualifies, the best checked route and directions remain visible,
+  with remaining camera areas marked and avoidance labeled unsatisfied. Retry,
+  increase the detour limit, or choose another initial route.
 
 The default reader filter includes all ALPR vendors, including Flock. Flock-only
 uses explicit manufacturer/brand evidence and excludes unknown vendors.
@@ -68,58 +82,95 @@ that a reader cannot see a road.
 
 The analyzer intersects complete polyline segments with estimated viewing
 footprints, including segments whose endpoints lie outside the footprint.
-Known bearings use a 120 m, 70° sector; unknown bearings use a 150 m buffer.
-These intentionally differ from the existing illustrative 90 m, 50° display
-cones. Route overlays show the actual analysis footprints. These are modeled
-assumptions, not calibrated optics or measured line-of-sight.
+All readers use a 150 m clearance buffer, even with a known bearing. The
+90 m, 50° display cones remain illustrative: mapped direction and road
+centerlines do not establish which nearby lanes a reader can capture. Route
+overlays show the clearance actually used for avoidance. This conservative
+margin can exclude nearby roads behind or beside a reader; it is a routing
+policy, not a claim about measured optics or physical line of sight.
 
-The direction the reader faces is not the direction of traffic it can read.
-Front plates may be visible when a vehicle approaches, and rear plates when
-it travels away. Both travel directions count as exposure within the estimated
-viewing footprint, so reversing a route does not remove its exposure. Front
-plates do not extend a camera's view behind it. The source does
-not establish capture orientation, lane coverage, height, occlusion, or plate
-read success. Ways and relations use their reported centers. A route outside
-modeled coverage is not a guarantee against capture; OSM's inventory is incomplete.
+Both travel directions count within clearance. Ways and relations use their
+reported centers. OSM's inventory is incomplete, so clearance from mapped
+readers is not a guarantee against capture.
 
-The planner obtains ordinary Valhalla alternatives and queries cameras over
-their entire corridors. Valhalla searches the full road graph; the app builds
-a directed graph of discovered segments and records complete routes and their
-search exclusions. It never splices paths at shared vertices, since that could
-invent an illegal turn or skip a requested stop.
+Readers loaded by the map are also retained by the planner for this workspace,
+including when the map layer is later hidden. A corridor response cannot erase
+those readers. If a new map reader intersects a displayed avoidance route,
+the route remains visible with that camera marked and a prompt to retry.
 
-Up to ten additional requests explore camera detours and branches of successful
-routes. These requests favor local streets, reduce highway preference, balance
-distance with time, and disable hierarchy pruning where the provider permits.
-They retain car access, one-way, and turn restrictions. If precise footprint
-exclusions return the same exposed route, the search retries with 200 m then
-350 m camera-area buffers, capped to leave space around requested stops. These
-broader search exclusions do not change the reported exposure footprints.
+The planner first obtains ordinary Valhalla alternatives without querying
+cameras. Only after selection does it query and analyze the selected corridor.
+The selected route's travel time is the detour baseline, including on retries.
 
-Finding one successful route does not end the search. The planner explores
-deviations at separated points along successful paths, carrying forward each
-branch's road exclusions. Every new route is queried and analyzed again,
-including cameras discovered on a different branch. Duplicate geometry is
-discarded. Within the original detour limit, the top three successful routes
-are retained by travel time, then distance. Exposed alternatives are omitted
-when successful routes exist. If none qualify, the best checked fallbacks
-remain visible with the existing constraint status. The original fastest time
-remains the detour reference; it is never silently relaxed.
+Camera checks prefetch a corridor extending at least 2 km from the path in
+0.05° grid cells. Nearby cameras are included before the first bypass request,
+not just cameras intersecting the original line. Completed query batches are
+cached for 10 minutes (at most eight batches); subsequent corridors query only
+uncovered cells. Failed or partial queries never populate the coverage cache.
+A transient HTTP 502, 503, or 504 response is retried once after one second;
+rate-limited responses are not immediately retried.
+A cache hit retains the original fetch time. If wide prefetch exceeds the
+120-cell limit, the service checks the full route with at least 200 m padding.
 
-Valhalla polygon exclusions may remove both directions of an intersecting road
-edge. Broader retries may also exclude nearby roads outside the facing footprint.
-This implementation
-does **not** provide lane-specific or independently weighted directed-edge
-costs. That requires additional capture-direction data and a routing backend
-with a verified directed-cost interface. The bounded detour search is not an
-exhaustive optimizer and cannot prove that no qualifying route exists.
+Each avoidance request excludes the **exposed road crossings encountered so far**
+using Valhalla's `exclude_locations`. Points lie on the provider's road geometry,
+inside an exposed segment rather than on a camera pole or at a junction. Each
+continuous visit to a camera area contributes a crossing; another road through
+the same area contributes another. Every candidate is still checked against
+the full 150 m footprints of **all known cameras**, including prefetched readers.
+The public server limits requests to 50 exclusion locations, 10,000 m total
+polygon perimeter, and 100 polygon vertices. Above 50 crossings, nearby points
+are grouped into enclosing search radii of at most 200 m. Isolated overflow
+groups use compact triangular polygons enclosing their road points; larger
+groups stay in the location allowance to reduce polygon perimeter. No crossing
+is dropped to fit a limit. Grouping can exclude additional nearby roads. If a
+request still exceeds capacity, it remains an explicit failed search, never
+verified success.
 
-Camera queries cover 0.05° grid cells around every route segment with at least
-200 m padding. Requests are capped at 120 cells and 10,000 camera records.
-Oversized corridors, malformed records, timeouts, and partial Overpass responses
-are marked incomplete. The app then shows ordinary routes with unverified
-camera coverage, without claiming avoidance. Camera querying is independent
-of viewport zoom, county boundaries, and the visibility of the ALPR layer.
+The request also sends the selected road geometry as a `linear_cost_factors`
+GeoJSON LineString with factor `0.8`. This gently favors the original corridor while allowing Valhalla
+to choose where to leave and rejoin. There are no automatic departure/rejoin
+waypoints. Only numbered stops and manually chosen streets are mandatory.
+The app uses Valhalla's HTTP API; it does not embed a native engine or FFI.
+
+The engine uses automobile access and turn restrictions with hierarchy pruning
+disabled for avoidance requests. It can return alternative routes, and the app
+checks actual travel time against the selected-route detour allowance. If the
+preferred route search fails or exceeds the limit, a second request removes
+only the soft corridor preference. Road exclusions and chosen streets remain
+mandatory. This also provides a fallback when a provider cannot apply linear
+cost factors. Provider warnings and error details appear in Coverage and method.
+
+Every accepted candidate is a complete provider road route with provider
+directions. The app verifies manual street traversal and travel time, and never
+stitches unrelated polylines. A candidate with camera intersections can inform
+the next search but cannot satisfy strict avoidance.
+The full candidate corridor is checked against cached cells plus fresh queries
+for newly reached cells. Exposed crossings are added to the exclusions for the
+next complete road search. All prior road exclusions remain active, including
+crossings identified using partial queries and cameras loaded by the map.
+
+Search ends when a checked route avoids all known cameras, when both costing
+requests have been tried for the same set of exposed road crossings, or after 40 requests.
+Identical failed searches are not repeated to fill the budget. Rejection counts
+explain unmet street choices, duplicate routes, incomplete
+camera checks, or travel times beyond the limit. A failed search is not proof
+that no qualifying path exists.
+
+The best checked path remains visible with unresolved camera areas marked if
+strict avoidance fails. Display ranking favors completed checks, fewer camera
+intersections, then travel time. **Retry camera detours** searches again from
+the displayed path while keeping the original travel-time allowance. Cancel
+retains the latest displayed path and its coverage status. A new initial-route
+search lets the user choose a different corridor.
+
+Road exclusions can remove both directions of an exposed road edge.
+This policy is not lane-specific and cannot establish which lanes a reader
+actually captures. Camera requests are capped at 120 cells and 10,000 records;
+oversized routes, timeouts, malformed records, and partial responses remain
+unverified. Strict avoidance requires a completed check of the candidate's own
+corridor with no intersections against all known readers. Camera querying is
+independent of zoom, county boundaries, and ALPR layer visibility.
 
 ## Services and configuration
 
@@ -170,7 +221,8 @@ the current route.
 ```sh
 flutter analyze --no-pub
 flutter test --no-pub test/route_exposure_test.dart test/route_planner_test.dart \
-  test/routing_services_test.dart test/route_assistant_tools_test.dart \
+  test/routing_services_test.dart test/route_camera_cache_test.dart test/route_geocoding_test.dart \
+  test/route_search_widget_test.dart test/route_assistant_tools_test.dart \
   test/route_builder_widget_test.dart test/route_editing_test.dart \
   test/route_drag_widget_test.dart test/route_snapping_service_test.dart
 ```
@@ -187,4 +239,5 @@ and camera fixtures to exercise dragging and Undo in the actual map screen):
 ```sh
 flutter test --no-pub --platform chrome test/route_drag_widget_test.dart
 flutter test --no-pub -d macos integration_test/route_editing_test.dart
+flutter test --no-pub -d <iphone-simulator-id> integration_test/route_search_test.dart
 ```

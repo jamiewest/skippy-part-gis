@@ -31,6 +31,7 @@ void main() {
         stops: testStops,
         settings: const RouteOptions(preference: RoutePreference.fastest),
       );
+      await routing.select(0);
       routing.showPanel(false);
       await tester.pumpWidget(
         MaterialApp(

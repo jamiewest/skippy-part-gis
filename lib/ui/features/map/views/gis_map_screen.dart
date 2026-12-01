@@ -14,8 +14,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:riverside_atlas/app/atlas_info.dart';
 import 'package:riverside_atlas/app/theme.dart';
 import 'package:riverside_atlas/data/services/app_preferences.dart';
+import 'package:riverside_atlas/data/services/web_research.dart';
 import 'package:riverside_atlas/ui/features/settings/about_page.dart';
 import 'package:riverside_atlas/ui/features/settings/settings_page.dart';
 import 'package:riverside_atlas/data/services/arcgis_image_tile_provider.dart';
@@ -40,7 +42,6 @@ import 'package:riverside_atlas/ui/features/map/view_models/map_assistant.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/area_select_overlay.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/assistant_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/county_menu_button.dart';
-import 'package:riverside_atlas/ui/features/map/widgets/google_search_panel.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/layer_catalog_sheet.dart';
 
 import 'package:riverside_atlas/ui/features/map/widgets/workspace_layout.dart';
@@ -71,36 +72,6 @@ const _tabletBreakpoint = 744.0;
 
 const _defaultCenter = LatLng(33.9806, -117.3755);
 
-@immutable
-class _WebSearchRequest {
-  const _WebSearchRequest({required this.query, required this.searchSubject});
-
-  final String query;
-  final String searchSubject;
-}
-
-Widget _buildWebSearchPanel(
-  _WebSearchRequest request,
-  GoogleSearchViewBuilder? webViewBuilder,
-  VoidCallback onClose,
-) {
-  if (webViewBuilder == null) {
-    return GoogleSearchPanel(
-      key: ValueKey(request),
-      query: request.query,
-      searchSubject: request.searchSubject,
-      onClose: onClose,
-    );
-  }
-  return GoogleSearchPanel(
-    key: ValueKey(request),
-    query: request.query,
-    searchSubject: request.searchSubject,
-    onClose: onClose,
-    webViewBuilder: webViewBuilder,
-  );
-}
-
 /// The adaptive search-and-map workspace.
 class GisMapScreen extends StatefulWidget {
   /// Creates a map workspace using [viewModel].
@@ -111,7 +82,7 @@ class GisMapScreen extends StatefulWidget {
     this.initialCenter = _defaultCenter,
     this.initialBounds,
     this.enableBaseMap = true,
-    this.googleSearchViewBuilder,
+    this.onOpenWebSearch,
     this.assistant,
     this.assistantFactory,
     super.key,
@@ -144,8 +115,8 @@ class GisMapScreen extends StatefulWidget {
   /// Whether remote raster tiles should be rendered.
   final bool enableBaseMap;
 
-  /// Overrides embedded search content for either provider, primarily for tests.
-  final GoogleSearchViewBuilder? googleSearchViewBuilder;
+  /// Overrides external web research launching, primarily for tests.
+  final WebResearchLauncher? onOpenWebSearch;
 
   /// The map assistant, or null to leave the workspace without one.
   ///
@@ -164,7 +135,6 @@ class _GisMapScreenState extends State<GisMapScreen> {
   final MapController _mapController = MapController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
-  _WebSearchRequest? _webSearch;
   bool _assistantOpen = false;
   bool get _hasAssistant =>
       widget.assistant != null || widget.assistantFactory != null;
@@ -372,10 +342,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     onAddressSelected: _selectAddress,
                     onPlaceSelected: _selectPlace,
                     enableBaseMap: widget.enableBaseMap,
-                    webSearch: _webSearch,
-                    googleSearchViewBuilder: widget.googleSearchViewBuilder,
                     onWebSearch: _openWebSearch,
-                    onCloseWebSearch: _closeWebSearch,
                   );
                 }
                 if (constraints.maxWidth >= _tabletBreakpoint &&
@@ -395,10 +362,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                     onAddressSelected: _selectAddress,
                     onPlaceSelected: _selectPlace,
                     enableBaseMap: widget.enableBaseMap,
-                    webSearch: _webSearch,
-                    googleSearchViewBuilder: widget.googleSearchViewBuilder,
                     onWebSearch: _openWebSearch,
-                    onCloseWebSearch: _closeWebSearch,
                   );
                 }
                 // A narrow workspace on a large screen is one sharing the
@@ -421,10 +385,7 @@ class _GisMapScreenState extends State<GisMapScreen> {
                   onAddressSelected: _selectAddress,
                   onPlaceSelected: _selectPlace,
                   enableBaseMap: widget.enableBaseMap,
-                  webSearch: _webSearch,
-                  googleSearchViewBuilder: widget.googleSearchViewBuilder,
                   onWebSearch: _openWebSearch,
-                  onCloseWebSearch: _closeWebSearch,
                 );
               },
             );
@@ -468,22 +429,28 @@ class _GisMapScreenState extends State<GisMapScreen> {
     }
   }
 
-  void _openWebSearch(_WebSearchRequest request) {
-    setState(() => _webSearch = request);
-  }
-
-  void _closeWebSearch() {
-    setState(() => _webSearch = null);
+  Future<void> _openWebSearch(Uri uri) async {
+    final launcher = widget.onOpenWebSearch ?? launchWebResearch;
+    var opened = false;
+    try {
+      opened = await launcher(uri);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open search in browser.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   void _handleEscape() {
     final routing = widget.viewModel.routing;
     if (routing != null && (routing.panelOpen || routing.pickingStop != null)) {
       routing.showPanel(false);
-      return;
-    }
-    if (_webSearch != null) {
-      _closeWebSearch();
       return;
     }
     if (widget.viewModel.areaSelectMode) {
@@ -522,10 +489,7 @@ class _DesktopWorkspace extends StatelessWidget {
     required this.onAddressSelected,
     required this.onPlaceSelected,
     required this.enableBaseMap,
-    required this.webSearch,
-    required this.googleSearchViewBuilder,
     required this.onWebSearch,
-    required this.onCloseWebSearch,
   });
 
   final VoidCallback? onAssistant;
@@ -542,20 +506,13 @@ class _DesktopWorkspace extends StatelessWidget {
   final ValueChanged<Address> onAddressSelected;
   final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final bool enableBaseMap;
-  final _WebSearchRequest? webSearch;
-  final GoogleSearchViewBuilder? googleSearchViewBuilder;
-  final ValueChanged<_WebSearchRequest> onWebSearch;
-  final VoidCallback onCloseWebSearch;
+  final ValueChanged<Uri> onWebSearch;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final paneWidth = (constraints.maxWidth * 0.28).clamp(380.0, 440.0);
-        final panelWidth = ((constraints.maxWidth - paneWidth) * 0.55).clamp(
-          320.0,
-          480.0,
-        );
         return Scaffold(
           body: SafeArea(
             child: Row(
@@ -592,34 +549,6 @@ class _DesktopWorkspace extends StatelessWidget {
                     enableBaseMap: enableBaseMap,
                   ),
                 ),
-                ClipRect(
-                  child: AnimatedSize(
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.centerRight,
-                    child: webSearch == null
-                        ? const SizedBox.shrink()
-                        : Row(
-                            key: ValueKey(webSearch),
-                            children: [
-                              VerticalDivider(
-                                width: 1,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.outlineVariant,
-                              ),
-                              SizedBox(
-                                width: panelWidth,
-                                child: _buildWebSearchPanel(
-                                  webSearch!,
-                                  googleSearchViewBuilder,
-                                  onCloseWebSearch,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -631,9 +560,8 @@ class _DesktopWorkspace extends StatelessWidget {
 
 /// The layout for tablets and for phones held sideways.
 ///
-/// Wide enough for the control pane beside the map, but not wide enough to
-/// also give the search panel a column of its own: it arrives as a side sheet
-/// over the map instead, so opening it never squeezes the map to a strip.
+/// Wide enough for the control pane beside the map, and keeps the map
+/// full-width without squeezing it for a third column.
 class _TabletWorkspace extends StatelessWidget {
   const _TabletWorkspace({
     required this.viewModel,
@@ -650,10 +578,7 @@ class _TabletWorkspace extends StatelessWidget {
     required this.onAddressSelected,
     required this.onPlaceSelected,
     required this.enableBaseMap,
-    required this.webSearch,
-    required this.googleSearchViewBuilder,
     required this.onWebSearch,
-    required this.onCloseWebSearch,
   });
 
   final VoidCallback? onAssistant;
@@ -670,10 +595,7 @@ class _TabletWorkspace extends StatelessWidget {
   final ValueChanged<Address> onAddressSelected;
   final ValueChanged<MapPlaceSuggestion> onPlaceSelected;
   final bool enableBaseMap;
-  final _WebSearchRequest? webSearch;
-  final GoogleSearchViewBuilder? googleSearchViewBuilder;
-  final ValueChanged<_WebSearchRequest> onWebSearch;
-  final VoidCallback onCloseWebSearch;
+  final ValueChanged<Uri> onWebSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -683,57 +605,44 @@ class _TabletWorkspace extends StatelessWidget {
         // rows wrap to four lines each; the map keeps the majority of the
         // width at every tablet size either way.
         final paneWidth = (constraints.maxWidth * 0.44).clamp(320.0, 380.0);
-        final panelWidth = (constraints.maxWidth * 0.62).clamp(320.0, 560.0);
         return Scaffold(
           body: SafeArea(
-            child: Stack(
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    SizedBox(
-                      width: paneWidth,
-                      child: _ControlPane(
-                        onAssistant: onAssistant,
-                        onOpenSettings: onOpenSettings,
-                        onWebSearch: onWebSearch,
-                        countyCenter: initialCenter,
-                        mapController: mapController,
-                        viewModel: viewModel,
-                        countySelection: countySelection,
-                        searchController: searchController,
-                        searchFocus: searchFocus,
-                        onAddressSelected: onAddressSelected,
-                        onPlaceSelected: onPlaceSelected,
-                        // A phone on its side is this wide and half as tall;
-                        // the pane's header gives up its padding so the list
-                        // underneath keeps its rows.
-                        dense: constraints.maxHeight < _desktopMinHeight,
-                      ),
-                    ),
-                    VerticalDivider(
-                      width: 1,
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                    Expanded(
-                      child: _MapSurface(
-                        viewModel: viewModel,
-                        mapController: mapController,
-                        initialCenter: initialCenter,
-                        initialBounds: initialBounds,
-                        countySelection: countySelection,
-                        viewportCounty: viewportCounty,
-                        onCenterChanged: onCenterChanged,
-                        enableBaseMap: enableBaseMap,
-                      ),
-                    ),
-                  ],
+                SizedBox(
+                  width: paneWidth,
+                  child: _ControlPane(
+                    onAssistant: onAssistant,
+                    onOpenSettings: onOpenSettings,
+                    onWebSearch: onWebSearch,
+                    countyCenter: initialCenter,
+                    mapController: mapController,
+                    viewModel: viewModel,
+                    countySelection: countySelection,
+                    searchController: searchController,
+                    searchFocus: searchFocus,
+                    onAddressSelected: onAddressSelected,
+                    onPlaceSelected: onPlaceSelected,
+                    // A phone on its side is this wide and half as tall;
+                    // the pane's header gives up its padding so the list
+                    // underneath keeps its rows.
+                    dense: constraints.maxHeight < _desktopMinHeight,
+                  ),
                 ),
-                Positioned.fill(
-                  child: _WebSearchSideSheet(
-                    request: webSearch,
-                    viewBuilder: googleSearchViewBuilder,
-                    onClose: onCloseWebSearch,
-                    width: panelWidth,
+                VerticalDivider(
+                  width: 1,
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+                Expanded(
+                  child: _MapSurface(
+                    viewModel: viewModel,
+                    mapController: mapController,
+                    initialCenter: initialCenter,
+                    initialBounds: initialBounds,
+                    countySelection: countySelection,
+                    viewportCounty: viewportCounty,
+                    onCenterChanged: onCenterChanged,
+                    enableBaseMap: enableBaseMap,
                   ),
                 ),
               ],
@@ -741,86 +650,6 @@ class _TabletWorkspace extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-/// The search panel as a sheet sliding in over the map.
-///
-/// The layouts too narrow to give the panel a column of its own share this:
-/// it dims what is behind it, closes on a tap outside, and takes no layout
-/// width, so the map keeps the size it had before the panel opened.
-class _WebSearchSideSheet extends StatelessWidget {
-  const _WebSearchSideSheet({
-    required this.request,
-    required this.viewBuilder,
-    required this.onClose,
-    required this.width,
-  });
-
-  /// The search to show, or null when the sheet is closed.
-  final _WebSearchRequest? request;
-
-  final GoogleSearchViewBuilder? viewBuilder;
-  final VoidCallback onClose;
-
-  /// How wide the sheet is when open.
-  final double width;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: IgnorePointer(
-            ignoring: request == null,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 180),
-              opacity: request == null ? 0 : 1,
-              child: ColoredBox(
-                color: Colors.black.withValues(alpha: 0.28),
-                child: GestureDetector(onTap: onClose),
-              ),
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 240),
-            transitionBuilder: (child, animation) => SlideTransition(
-              position:
-                  Tween<Offset>(
-                    begin: const Offset(1, 0),
-                    end: Offset.zero,
-                  ).animate(
-                    CurvedAnimation(
-                      parent: animation,
-                      curve: Curves.easeOutCubic,
-                      reverseCurve: Curves.easeInCubic,
-                    ),
-                  ),
-              child: child,
-            ),
-            child: request == null
-                ? const SizedBox.shrink()
-                : Align(
-                    key: ValueKey(request),
-                    alignment: Alignment.centerRight,
-                    child: SafeArea(
-                      left: false,
-                      child: SizedBox(
-                        width: width,
-                        child: _buildWebSearchPanel(
-                          request!,
-                          viewBuilder,
-                          onClose,
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -850,7 +679,7 @@ class _ControlPane extends StatefulWidget {
     this.dense = false,
   });
 
-  final ValueChanged<_WebSearchRequest> onWebSearch;
+  final ValueChanged<Uri> onWebSearch;
   final VoidCallback? onAssistant;
   final VoidCallback onOpenSettings;
   final GisMapViewModel viewModel;
@@ -1248,7 +1077,7 @@ class _PaneBody extends StatelessWidget {
   final String searchQuery;
   final AreaShape? hiddenArea;
   final VoidCallback onShowArea;
-  final ValueChanged<_WebSearchRequest> onWebSearch;
+  final ValueChanged<Uri> onWebSearch;
   final GisMapViewModel viewModel;
   final MapController mapController;
   final ValueChanged<Address> onAddressSelected;
@@ -2233,7 +2062,7 @@ class _SelectionCard extends StatelessWidget {
   final VoidCallback? onAssistant;
 
   final GisMapViewModel viewModel;
-  final ValueChanged<_WebSearchRequest> onWebSearch;
+  final ValueChanged<Uri> onWebSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -2334,12 +2163,8 @@ class _SelectionCard extends StatelessWidget {
                   _GoogleSearchButton(
                     key: const Key('google-address-search-button'),
                     tooltip: 'Search this address on Google',
-                    onPressed: () => onWebSearch(
-                      _WebSearchRequest(
-                        query: addressQuery,
-                        searchSubject: 'Address',
-                      ),
-                    ),
+                    onPressed: () =>
+                        onWebSearch(googleResearchUri(addressQuery)),
                   ),
                   const SizedBox(width: 4),
                 ],
@@ -2409,12 +2234,8 @@ class _SelectionCard extends StatelessWidget {
                   if (addressQuery != null)
                     TextButton.icon(
                       key: const Key('google-address-search-button'),
-                      onPressed: () => onWebSearch(
-                        _WebSearchRequest(
-                          query: addressQuery,
-                          searchSubject: 'Address',
-                        ),
-                      ),
+                      onPressed: () =>
+                          onWebSearch(googleResearchUri(addressQuery)),
                       icon: const Icon(Icons.travel_explore),
                       label: const Text('Research'),
                     ),
@@ -2960,9 +2781,9 @@ class _MapSurface extends StatelessWidget {
           children: [
             if (enableBaseMap && viewModel.selectedImagery == null)
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: atlasBasemapTileUrl,
                 userAgentPackageName: 'com.skippy.riversideAtlas',
-                maxNativeZoom: 19,
+                maxNativeZoom: atlasBasemapMaxNativeZoom,
                 evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
               ),
             if (enableBaseMap)
@@ -3611,12 +3432,10 @@ class _MapAttribution extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final base = imagery == null
-        ? '© OpenStreetMap contributors • $countyName GIS'
+        ? '$atlasBasemapAttribution • $countyName GIS'
         : '$countyName GIS • Aerial ${imagery!.year}';
-    final credit = creditsOpenStreetMapData && imagery != null
+    final credit = creditsOpenStreetMapData
         ? '$base • ALPR data © OpenStreetMap contributors (ODbL)'
-        : creditsOpenStreetMapData
-        ? '$base • ALPR data ODbL'
         : base;
     return SafeArea(
       child: Align(

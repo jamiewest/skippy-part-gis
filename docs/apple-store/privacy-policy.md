@@ -16,7 +16,7 @@ Atlas is a map-first public GIS explorer. We do not require user accounts, we do
 
 ## 2. Information Stored Locally on Your Device
 
-- **Offline Map Snapshots & Settings:** When you download an offline county or area snapshot, Atlas stores public address points, parcel boundaries, and app preferences in a local SQLite database and standard platform preferences (`UserDefaults` / `SharedPreferences`) on your device.
+- **Offline Map Snapshots & Settings:** When you download an offline county or area snapshot, Atlas stores public address points and parcel boundaries in a local SQLite database inside the app's `Application Support` directory and stores app preferences in standard platform preferences (`UserDefaults` / `SharedPreferences`) on your device.
   - Published parcel **owner names are never cached** in the local database (Drift schema 7 removes legacy owner tables) and are excluded from offline snapshots and diagnostics.
 - **Optional AI Provider Settings & API Keys:**
   - **macOS:** Provider and model selections are stored in local preferences; any cloud API key you enter is kept **in memory only** for the active session and is cleared when you quit Atlas. Atlas never reads, writes, or migrates macOS login Keychain items.
@@ -27,9 +27,9 @@ Atlas is a map-first public GIS explorer. We do not require user accounts, we do
 
 When you pan the map, search places, inspect parcels, check **Data in this area**, run **Inspect spot**, or calculate a route, your device connects directly via HTTPS to third-party public services, which receive standard network metadata (such as your IP address and the geographic bounds, coordinates, or search query requested):
 
-- **Basemaps & Crowdsourced Layers:** OpenStreetMap tile servers (`tile.openstreetmap.org`, sending app user-agent `com.skippy.riversideAtlas`), Overpass API (`overpass-api.de`) for optional license-plate reader overlays, Photon (`photon.komoot.io`) for place geocoding, and Valhalla (`valhalla1.openstreetmap.de`) for routing.
+- **Basemaps & Crowdsourced Layers:** U.S. Geological Survey The National Map (`basemap.nationalmap.gov`, public domain) by default, Overpass API (`overpass-api.de`) for optional license-plate reader overlays, Photon (`photon.komoot.io`) for place geocoding, and Valhalla (`valhalla1.openstreetmap.de`) for routing.
 - **Government & Public GIS Portals:** U.S. Census Bureau (`tigerweb.geo.census.gov`, `api.census.gov`), Esri ArcGIS Online (`www.arcgis.com`, `services.arcgis.com`), and municipal, county, state, and federal ArcGIS REST services covering the map viewport (for example, Riverside County, San Bernardino County, City of St. Louis, St. Louis County, NOAA, USDA, and state GIS portals).
-- **Optional Web Search Panel:** If you open the **Google search** panel for a selected record, Atlas loads `www.google.com/search` in an embedded web view (`WKWebView`). Google's own privacy policy applies to searches you initiate there.
+- **Optional Web Search Handoff:** If you tap **Research** on a selected record or layer source, Atlas opens the search URL in an in-app Safari sheet (`SFSafariViewController` on iOS) or your default browser (`macOS` / web). That browser session is governed by Google's or the destination site's own privacy policy.
 
 ## 4. Optional AI Map Assistant
 

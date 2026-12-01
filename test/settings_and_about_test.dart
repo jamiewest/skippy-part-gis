@@ -4,8 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverside_atlas/app/theme.dart';
 import 'package:riverside_atlas/data/services/app_preferences.dart';
+import 'package:riverside_atlas/data/services/content_sharing.dart';
+import 'package:riverside_atlas/domain/models/assistant_settings.dart';
 import 'package:riverside_atlas/ui/features/map/view_models/map_assistant.dart';
 import 'package:riverside_atlas/ui/features/map/views/gis_map_screen.dart';
+import 'package:riverside_atlas/ui/features/map/widgets/assistant_settings_dialog.dart';
 import 'package:riverside_atlas/ui/features/settings/about_page.dart';
 import 'package:riverside_atlas/ui/features/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -282,4 +285,105 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     },
   );
+
+  testWidgets(
+    'iOS Settings and About show Keychain copy and USGS basemap attribution',
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = AppPreferencesController();
+      final model = buildFakeMapViewModel();
+      addTearDown(preferences.dispose);
+      addTearDown(model.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AtlasTheme.light,
+          home: SettingsPage(preferences: preferences, viewModel: model),
+        ),
+      );
+
+      expect(find.textContaining('device Keychain'), findsOneWidget);
+      expect(find.textContaining('macOS'), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(theme: AtlasTheme.light, home: const AboutPage()),
+      );
+
+      expect(find.textContaining('device Keychain'), findsOneWidget);
+      expect(find.textContaining('macOS'), findsNothing);
+
+      final aboutScrollable = find.descendant(
+        of: find.byType(AboutPage),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('about-basemap-attribution')),
+        200,
+        scrollable: aboutScrollable,
+      );
+      expect(find.text('USGS The National Map'), findsOneWidget);
+      expect(find.textContaining('OpenStreetMap contributors'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'macOS Settings and About show in-memory API key copy',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = AppPreferencesController();
+      final model = buildFakeMapViewModel();
+      addTearDown(preferences.dispose);
+      addTearDown(model.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AtlasTheme.light,
+          home: SettingsPage(preferences: preferences, viewModel: model),
+        ),
+      );
+
+      expect(find.textContaining('in memory only'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(theme: AtlasTheme.light, home: const AboutPage()),
+      );
+
+      expect(find.textContaining('in memory only'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Apple settings dialog hides Private Cloud Compute when not enabled',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AssistantSettingsDialog(
+            settings: AssistantSettings(provider: AssistantProvider.apple),
+          ),
+        ),
+      );
+
+      expect(find.text('Private Cloud Compute'), findsNothing);
+    },
+  );
+
+  testWidgets('sharingOrigin returns a non-empty fallback Rect safely', (
+    tester,
+  ) async {
+    late Rect computedOrigin;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            computedOrigin = sharingOrigin(context);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    expect(computedOrigin.isEmpty, isFalse);
+  });
 }

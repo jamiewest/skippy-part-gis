@@ -26,6 +26,7 @@ void main() {
       stops: testStops,
       settings: const RouteOptions(preference: RoutePreference.fastest),
     );
+    await model.select(0);
   });
   tearDown(() => model.dispose());
 
@@ -162,6 +163,7 @@ void main() {
       );
       expect(model.shapingPoints, hasLength(1));
       await model.calculate();
+      await model.select(0);
       expect(backend.requests.last, hasLength(1));
       model.reverseStops();
       expect(model.shapingPoints, isEmpty);
@@ -172,6 +174,7 @@ void main() {
   test('multi-stop edit belongs to the clicked leg', () async {
     final stops = [...testStops, RouteStop('Third', routePoint(500, 500))];
     await model.calculate(stops: stops);
+    await model.select(0);
     await drag(routePoint(300, 400), position: 1.5);
     expect(model.shapingPoints.single.legIndex, 1);
     expect(model.selected!.path.legEndIndices, hasLength(2));
@@ -187,6 +190,7 @@ void main() {
         ),
       );
       await model.calculate();
+      await model.select(0);
       cameras.snapshots.add(
         RouteCameraSnapshot(
           cameras: [testCamera(direction: null, point: routePoint(0, 500))],
@@ -198,7 +202,8 @@ void main() {
       expect(model.shapingPoints, hasLength(1));
       expect(backend.requests.skip(before).every((r) => r.length == 1), isTrue);
       expect(model.plan!.baselineSeconds, 160);
-      expect(model.selected!.hits, hasLength(1));
+      expect(model.selected!.hits, isNotEmpty);
+      expect(model.plan!.routes, isNotEmpty);
       expect(model.selectedConstraintsSatisfied, isFalse);
     },
   );

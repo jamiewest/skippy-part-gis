@@ -33,7 +33,8 @@ List<AITool> buildRouteTools(MapWorkspace workspace) => [
           ),
         );
         return {
-          'source': 'Photon / OpenStreetMap contributors',
+          'source':
+              'County address records / Photon / OpenStreetMap contributors',
           'places': [for (final stop in stops) _stopJson(stop)],
         };
       } catch (e) {
@@ -49,9 +50,10 @@ List<AITool> buildRouteTools(MapWorkspace workspace) => [
   AIFunctionFactory.create(
     name: 'plan_route',
     description:
-        'Builds and displays a driving route and turn directions through 2–8 '
+        'Proposes driving routes through 2–8 stops. Ask the user to choose a route, '
+        'then call select_route to check cameras and iteratively search for local detours. Builds '
         'ordered stops. Resolves actual roads with Valhalla. Camera preferences use '
-        'estimated reader-facing footprints and conservative unknown-direction buffers. '
+        '150-metre clearance areas around all mapped readers regardless of facing direction. '
         'Flock is a subset of ALPRs; use all unless the user explicitly wants Flock only. '
         'Checks full route corridors, including detours, independently of visible layers. '
         'Never promises camera-free travel. Does not provide live navigation or traffic.',
@@ -118,7 +120,8 @@ List<AITool> buildRouteTools(MapWorkspace workspace) => [
         }
         final preference = RoutePreference.values
             .where(
-              (p) => p.name == (arguments['preference'] ?? 'lowerExposure'),
+              (p) =>
+                  p.name == (arguments['preference'] ?? 'avoidMappedCoverage'),
             )
             .firstOrNull;
         final filter = RouteCameraFilter.values
@@ -192,7 +195,8 @@ List<AITool> buildRouteTools(MapWorkspace workspace) => [
   AIFunctionFactory.create(
     name: 'select_route',
     description:
-        'Selects and displays an existing route alternative by its zero-based index.',
+        'Selects a proposed route by its zero-based index, then checks its cameras and '
+        'searches with hard camera exclusions and a soft preference for the selected roads. Also selects checked alternatives.',
     parametersSchema: const {
       'type': 'object',
       'properties': {
@@ -212,7 +216,7 @@ List<AITool> buildRouteTools(MapWorkspace workspace) => [
           'message': 'Use an index returned by get_route.',
         };
       }
-      model.select(index);
+      await model.select(index);
       return routeState(model);
     },
   ),
@@ -244,20 +248,21 @@ Map<String, Object?> routeState(RouteViewModel model, {int offset = 0}) {
   if (plan == null) {
     return {'status': model.busy ? 'loading' : 'empty', 'message': model.error};
   }
-  final selected = model.selected!;
-  final steps = selected.path.maneuvers;
-  final selectedSatisfies =
-      model.options.preference == RoutePreference.fastest ||
-      (plan.cameraQueryComplete &&
-          (model.options.preference != RoutePreference.avoidMappedCoverage ||
-              selected.hits.isEmpty));
+  final selected = model.selected;
+  final steps = selected?.path.maneuvers ?? const <RouteManeuver>[];
+  final selectedSatisfies = model.selectedConstraintsSatisfied;
   return {
     'status': model.editing
         ? 'editing'
+        : model.busy
+        ? 'searching'
+        : plan.isProposal
+        ? 'awaiting_route_selection'
         : selectedSatisfies
         ? 'ready'
         : 'constraints_not_met',
-    'cameraCheckPending': model.editing,
+    'cameraCheckPending': model.editing || model.busy || plan.isProposal,
+    'progress': model.statusMessage,
     'editMessage': model.editMessage,
     'shapingPoints': [
       for (final point in model.shapingPoints)
@@ -270,8 +275,8 @@ Map<String, Object?> routeState(RouteViewModel model, {int offset = 0}) {
         },
     ],
     'detourBaseline': model.shapingPoints.isEmpty
-        ? 'fastest'
-        : 'fastest_through_chosen_streets',
+        ? 'selected_route'
+        : 'selected_route_through_chosen_streets',
     'source': 'Valhalla / © OpenStreetMap contributors (ODbL)',
     'stops': [
       for (final stop in model.stops.whereType<RouteStop>()) _stopJson(stop),

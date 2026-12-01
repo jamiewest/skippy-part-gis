@@ -5,8 +5,14 @@ abstract interface class RoutingRepository {
   Future<List<RoutePath>> routes(
     List<RouteStop> stops, {
     List<List<LatLng>> excludePolygons = const [],
+    // Points on exposed roads, not camera coordinates. The provider excludes
+    // correlated road edges; full camera clearance is verified by the planner.
+    List<LatLng> excludeLocations = const [],
     bool preferLocalRoads = false,
     List<RouteShapingPoint> shapingPoints = const [],
+    // Soft road preference only; never adds mandatory locations. An empty
+    // shape requests ordinary road costing with the same hard exclusions.
+    List<LatLng> preferredShape = const [],
   });
 }
 

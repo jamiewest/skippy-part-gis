@@ -1355,6 +1355,7 @@ final class GisMapViewModel extends ChangeNotifier {
       _addresses = results[0] as List<Address>;
       _parcels = results[1] as List<Parcel>;
       _alprCameraList = results[2] as List<AlprCamera>;
+      routing?.observeCameras(_alprCameraList);
       unawaited(_reloadOverlays(request));
       if ((_addressesVisible && request.zoom < 15) ||
           (_parcelsVisible && request.zoom < parcelMinimumZoom)) {

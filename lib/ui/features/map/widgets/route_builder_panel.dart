@@ -1,5 +1,6 @@
 import 'package:riverside_atlas/ui/features/map/widgets/route_map_layout.dart';
 import 'package:flutter/material.dart';
+import 'workspace_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:riverside_atlas/domain/models/route_plan.dart';
@@ -133,6 +134,14 @@ class RouteBuilderPanel extends StatelessWidget {
           ),
         ),
         const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Text(
+            model.statusMessage,
+            key: const Key('route-status'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(12),
@@ -251,7 +260,9 @@ class RouteBuilderPanel extends StatelessWidget {
                       ? () => model.calculate()
                       : null,
                   icon: Icon(model.busy ? Icons.stop : Icons.directions),
-                  label: Text(model.busy ? 'Cancel routing' : 'Build route'),
+                  label: Text(
+                    model.busy ? 'Cancel routing' : 'Find initial routes',
+                  ),
                 ),
                 if (model.busy)
                   const Padding(
@@ -309,13 +320,25 @@ class RouteBuilderPanel extends StatelessWidget {
                   ),
                 ],
                 if (model.plan case final plan?) ...[
-                  if (!model.selectedConstraintsSatisfied ||
-                      !plan.cameraQueryComplete)
+                  if (plan.isProposal)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 8),
                       child: Text(
-                        'Requested camera avoidance has not been established.',
-                        style: TextStyle(
+                        'Select a route to check cameras and search for neighborhood detours that rejoin it.',
+                      ),
+                    ),
+                  if (!plan.isProposal &&
+                      (!model.selectedConstraintsSatisfied ||
+                          !plan.cameraQueryComplete))
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        plan.routes.isEmpty
+                            ? plan.cameraQueryComplete
+                                  ? 'No route found that avoids mapped cameras within the detour limit. Increase the limit or change your stops or chosen streets.'
+                                  : 'Camera coverage could not be verified. Retry to build an avoidance route.'
+                            : 'Requested camera avoidance has not been established.',
+                        style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           color: Colors.deepOrange,
                         ),
@@ -336,9 +359,11 @@ class RouteBuilderPanel extends StatelessWidget {
                           'Route ${i + 1} · ${_duration(plan.routes[i].path.seconds)} · ${_distance(plan.routes[i].path.meters)}',
                         ),
                         subtitle: Text(
-                          plan.cameraQueryComplete
+                          plan.isProposal
+                              ? 'Tap to use this route · Cameras not checked yet'
+                              : plan.cameraQueryComplete
                               ? '${plan.routes[i].directionalCount} estimated camera areas · ${plan.routes[i].unknownCount} unknown directions\n'
-                                    '+${((plan.routes[i].path.seconds - plan.baselineSeconds) / 60).clamp(0, double.infinity).toStringAsFixed(0)} min vs fastest${model.shapingPoints.isEmpty ? '' : ' through your chosen streets'}'
+                                    '+${((plan.routes[i].path.seconds - plan.baselineSeconds) / 60).clamp(0, double.infinity).toStringAsFixed(0)} min vs selected route${model.shapingPoints.isEmpty ? '' : ' through your chosen streets'}'
                               : 'Camera coverage unverified',
                         ),
                         onTap: model.busy || model.dragging
@@ -348,20 +373,41 @@ class RouteBuilderPanel extends StatelessWidget {
                     ),
                   Wrap(
                     children: [
+                      FilledButton.icon(
+                        key: const Key('check-route-cameras'),
+                        onPressed:
+                            model.busy ||
+                                model.dragging ||
+                                model.selected == null
+                            ? null
+                            : model.checkSelectedRoute,
+                        icon: const Icon(Icons.alt_route),
+                        label: Text(
+                          plan.isProposal
+                              ? 'Use selected route'
+                              : 'Retry camera detours',
+                        ),
+                      ),
                       TextButton.icon(
-                        onPressed: model.fit,
+                        onPressed: model.selected == null ? null : model.fit,
                         icon: const Icon(Icons.zoom_out_map),
                         label: const Text('Fit route'),
                       ),
                       TextButton.icon(
-                        onPressed: model.editing ? null : () => _copy(context),
+                        onPressed:
+                            model.editing ||
+                                model.busy ||
+                                plan.isProposal ||
+                                model.selected == null
+                            ? null
+                            : () => _copy(context),
                         icon: const Icon(Icons.copy),
                         label: const Text('Copy directions'),
                       ),
                     ],
                   ),
-                  const Text(
-                    'Drag the selected route onto another street.\nBlue: selected · Gray: alternatives\nRed: estimated exposure · Orange: unknown direction\nPurple dotted: preview, cameras unchecked',
+                  Text(
+                    '${plan.isProposal ? 'Select a route to begin camera checks.' : 'Drag the selected route onto another street.'}\nBlue: selected · Gray: alternatives\nRed: estimated exposure · Orange: unknown direction\nPurple dotted: preview, cameras unchecked',
                   ),
                   ExpansionTile(
                     title: const Text('Coverage and method'),
@@ -372,7 +418,8 @@ class RouteBuilderPanel extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 8),
                           child: Text(notice),
                         ),
-                      Text('Checked ${plan.cameraCheckedAt.toLocal()}'),
+                      if (!plan.isProposal)
+                        Text('Camera check ${plan.cameraCheckedAt.toLocal()}'),
                     ],
                   ),
                   const Divider(),
@@ -393,7 +440,7 @@ class RouteBuilderPanel extends StatelessWidget {
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  'Routes: Valhalla · Places: Photon\n© OpenStreetMap contributors (ODbL)\n'
+                  'Routes: Valhalla · Addresses: county records · Places: Photon\n© OpenStreetMap contributors (ODbL)\n'
                   'Online route planning; estimated coverage, not a guarantee. '
                   'Locations are sent to the configured routing and search services.',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -447,11 +494,31 @@ class _StopRow extends StatelessWidget {
       Expanded(
         child: OutlinedButton(
           onPressed: () async {
-            final stop = await showDialog<RouteStop>(
-              context: context,
-              builder: (_) => _PlaceSearchDialog(model: model, near: near()),
-            );
-            if (stop != null && context.mounted) model.setStop(index, stop);
+            final select = model.stopSelection(index);
+            if (WorkspaceLayout.compactOf(context)) {
+              await Navigator.of(context).push<void>(
+                WorkspaceLayout.route<void>(
+                  context,
+                  builder: (_) => _PlaceSearchDialog(
+                    model: model,
+                    near: near(),
+                    initialQuery: model.stops[index]?.label ?? '',
+                    fullScreen: true,
+                    onSelected: select,
+                  ),
+                ),
+              );
+            } else {
+              await showDialog<void>(
+                context: context,
+                builder: (_) => _PlaceSearchDialog(
+                  model: model,
+                  near: near(),
+                  initialQuery: model.stops[index]?.label ?? '',
+                  onSelected: select,
+                ),
+              );
+            }
           },
           child: Align(
             alignment: Alignment.centerLeft,
@@ -496,20 +563,41 @@ class _StopRow extends StatelessWidget {
 }
 
 class _PlaceSearchDialog extends StatefulWidget {
-  const _PlaceSearchDialog({required this.model, required this.near});
+  const _PlaceSearchDialog({
+    required this.model,
+    required this.near,
+    required this.onSelected,
+    this.initialQuery = '',
+    this.fullScreen = false,
+  });
+  final bool fullScreen;
   final RouteViewModel model;
   final LatLng near;
+  final String initialQuery;
+  final ValueChanged<RouteStop> onSelected;
   @override
   State<_PlaceSearchDialog> createState() => _PlaceSearchDialogState();
 }
 
 class _PlaceSearchDialogState extends State<_PlaceSearchDialog> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.initialQuery);
   List<RouteStop> _results = [];
   bool _busy = false;
   String? _error;
+  int _request = 0;
+
+  void _queryChanged(String _) {
+    setState(() {
+      _request++;
+      _busy = false;
+      _results = [];
+      _error = null;
+    });
+  }
+
   Future<void> _search() async {
     if (_busy) return;
+    final request = ++_request;
     setState(() {
       _busy = true;
       _error = null;
@@ -520,7 +608,7 @@ class _PlaceSearchDialogState extends State<_PlaceSearchDialog> {
         _text.text,
         near: widget.near,
       );
-      if (mounted) {
+      if (mounted && request == _request) {
         setState(() {
           _results = results;
           if (results.isEmpty) {
@@ -529,7 +617,7 @@ class _PlaceSearchDialogState extends State<_PlaceSearchDialog> {
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _request) {
         setState(
           () => _error = e is RoutingException
               ? e.message
@@ -537,7 +625,7 @@ class _PlaceSearchDialogState extends State<_PlaceSearchDialog> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && request == _request) setState(() => _busy = false);
     }
   }
 
@@ -548,45 +636,62 @@ class _PlaceSearchDialogState extends State<_PlaceSearchDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Choose a route stop'),
-    content: SizedBox(
-      width: 440,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _text,
-              autofocus: true,
-              onSubmitted: (_) => _search(),
-              decoration: const InputDecoration(
-                labelText: 'Address, place, or lat, lon',
-              ),
+  Widget build(BuildContext context) {
+    final form = SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _text,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onChanged: _queryChanged,
+            onSubmitted: (_) => _search(),
+            decoration: const InputDecoration(
+              labelText: 'Address, place, or lat, lon',
+              helperText:
+                  'Include the house number and street. Add city or ZIP to narrow the search.',
+              helperMaxLines: 2,
             ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: _busy ? null : _search,
-              child: const Text('Search'),
+          ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: _busy ? null : _search,
+            child: const Text('Search'),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_error != null) Text(_error!),
+          for (final stop in _results)
+            ListTile(
+              title: Text(stop.label),
+              onTap: () {
+                final navigator = Navigator.of(context);
+                widget.onSelected(stop);
+                navigator.pop();
+              },
             ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_error != null) Text(_error!),
-            for (final stop in _results)
-              ListTile(
-                title: Text(stop.label),
-                onTap: () => Navigator.pop(context, stop),
-              ),
-          ],
+        ],
+      ),
+    );
+    if (widget.fullScreen) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Choose a route stop')),
+        body: SafeArea(
+          child: Padding(padding: const EdgeInsets.all(16), child: form),
         ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-    ],
-  );
+      );
+    }
+    return AlertDialog(
+      title: const Text('Choose a route stop'),
+      content: SizedBox(width: 440, child: form),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
 }
 
 String _duration(double seconds) => '${(seconds / 60).ceil()} min';

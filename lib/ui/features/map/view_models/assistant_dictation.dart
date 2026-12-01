@@ -8,6 +8,7 @@ class AssistantDictation extends ChangeNotifier {
   SpeechAnalysis? _analysis;
   StreamSubscription<AnalysisResult>? _results;
   bool _disposed = false;
+  bool _startCancelled = false;
   bool _busy = false;
   bool _listening = false;
   String _text = '';
@@ -32,6 +33,7 @@ class AssistantDictation extends ChangeNotifier {
   /// Permission is requested only after the user presses the microphone.
   Future<void> start() async {
     if (_disposed || _busy || _listening) return;
+    _startCancelled = false;
     _busy = true;
     _error = null;
     _text = '';
@@ -58,14 +60,17 @@ class AssistantDictation extends ChangeNotifier {
           'Use Download speech model, then try the microphone again.',
         );
       }
-      if (_disposed) return;
+      if (_disposed || _startCancelled) return;
       if (await Speech.requestMicrophoneAuthorization() !=
           AuthorizationStatus.authorized) {
+        final settingsApp = defaultTargetPlatform == TargetPlatform.iOS
+            ? 'Settings'
+            : 'System Settings';
         throw StateError(
-          'Allow microphone access in System Settings to dictate.',
+          'Allow microphone access in $settingsApp to dictate.',
         );
       }
-      if (_disposed) return;
+      if (_disposed || _startCancelled) return;
       final analysis = await SpeechAnalyzer.analyze(
         source: const AudioSource.microphone(),
         modules: [
@@ -75,7 +80,7 @@ class AssistantDictation extends ChangeNotifier {
           ),
         ],
       );
-      if (_disposed) {
+      if (_disposed || _startCancelled) {
         await analysis.cancel();
         return;
       }
@@ -132,6 +137,7 @@ class AssistantDictation extends ChangeNotifier {
 
   /// Stops audio input and allows the final words to reach the text field.
   Future<void> stop() async {
+    _startCancelled = true;
     if (_disposed || _busy || !_listening) return;
     _busy = true;
     _changed();

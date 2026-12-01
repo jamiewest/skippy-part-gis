@@ -11,173 +11,286 @@ void main() {
   RouteCameraSnapshot snapshot({bool complete = true}) =>
       RouteCameraSnapshot(cameras: [testCamera()], complete: complete);
 
-  for (final approaching in [true, false]) {
-    for (final preference in [
-      RoutePreference.lowerExposure,
-      RoutePreference.avoidMappedCoverage,
-    ]) {
-      test(
-        'detours around front/rear exposure ($approaching, $preference)',
-        () async {
-          final points = [routePoint(0, 200), routePoint(0, -200)];
-          final detourPoints = [
-            points.first,
-            routePoint(200, 200),
-            routePoint(200, -200),
-            points.last,
-          ];
-          final direct = testRoute(
-            points: approaching ? points : points.reversed.toList(),
-          );
-          final detour = testRoute(
-            seconds: 200,
-            points: approaching ? detourPoints : detourPoints.reversed.toList(),
-          );
-          final routing = FakeRouting([
-            [direct],
-            [detour],
-          ]);
-          final result =
-              await RoutePlanner(
-                routing: routing,
-                cameras: FakeRouteCameras([snapshot()]),
-              ).plan([
-                RouteStop('Start', direct.points.first),
-                RouteStop('Finish', direct.points.last),
-              ], RouteOptions(preference: preference));
-          expect(result.constraintsSatisfied, isTrue);
-          expect(result.routes.first.path, same(detour));
-          expect(result.routes.first.hits, isEmpty);
-          expect(result.routes.every((r) => r.hits.isEmpty), isTrue);
-          expect(routing.exclusions[1], hasLength(1));
-        },
-      );
-    }
-  }
-
   test(
-    'requests facing-footprint detour and rechecks its entire corridor',
+    'initial proposals do not query cameras or detours until selected',
     () async {
       final routing = FakeRouting([
-        [testRoute()],
-        [testDetour()],
+        [testRoute(), testDetour()],
       ]);
       final cameras = FakeRouteCameras([snapshot()]);
-      final result = await RoutePlanner(routing: routing, cameras: cameras)
-          .plan(
-            testStops,
-            const RouteOptions(preference: RoutePreference.avoidMappedCoverage),
-          );
-      expect(result.constraintsSatisfied, isTrue);
-      expect(result.routes.first.path.seconds, 200);
-      expect(routing.exclusions[1], hasLength(1));
-      expect(
-        routing.exclusions[1].single.every((p) => p.latitude >= 34),
-        isTrue,
+      final model = RouteViewModel(
+        planner: RoutePlanner(routing: routing, cameras: cameras),
+        geocoder: FakeRouteGeocoder(),
       );
-      expect(cameras.requests, hasLength(2));
-      expect(cameras.requests.last, hasLength(2));
+      addTearDown(model.dispose);
+      await model.calculate(stops: testStops);
+      expect(model.awaitingRouteSelection, isTrue);
+      expect(model.plan!.routes, hasLength(2));
+      expect(cameras.requests, isEmpty);
+      expect(routing.calls, 1);
+      await model.select(1);
+      expect(model.awaitingRouteSelection, isFalse);
+      expect(model.selected!.path.seconds, 200);
+      expect(model.plan!.baselineSeconds, 200);
+      expect(cameras.requests.single.single.points, testDetour().points);
+      expect(routing.calls, 1);
+      expect(model.selectedConstraintsSatisfied, isTrue);
     },
   );
+
   test(
-    'a new camera on the detour prevents a false avoidance success',
+    'a repeated route triggers ordinary costing without dropping road exclusions',
+    () async {
+      final initial = neighborhoodPath(0);
+      final clear = neighborhoodPath(2);
+      final routing = FakeRouting([
+        [initial],
+        [clear],
+      ]);
+      final cameras = FakeRouteCameras([neighborhoodCameras(2)]);
+      final planner = RoutePlanner(routing: routing, cameras: cameras);
+      final messages = <String>[];
+      final result = await planner.refine(
+        longStops,
+        const RouteOptions(),
+        initial,
+        onProgress: (_, message) => messages.add(message),
+      );
+      // refine uses the selected route directly, without proposing again.
+      expect(result.constraintsSatisfied, isTrue);
+      expect(
+        routing.roadExclusions.every((polygons) => polygons.length == 2),
+        isTrue,
+      );
+      expect(routing.preferredShapes.first, initial.points);
+      expect(routing.preferredShapes.last, isEmpty);
+      expect(
+        result.notices.join(' '),
+        contains('repeated an already checked route'),
+      );
+    },
+  );
+
+  test(
+    'one road search bypasses multiple cameras and retains the original corridor preference',
+    () async {
+      final initial = neighborhoodPath(0);
+      final clear = neighborhoodPath(2);
+      final routing = FakeRouting([
+        [initial],
+        [clear],
+      ]);
+      final cameras = FakeRouteCameras([neighborhoodCameras(2)]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: cameras,
+      ).plan(longStops, const RouteOptions());
+      expect(result.constraintsSatisfied, isTrue);
+      expect(result.routes.single.hits, isEmpty);
+      expect(routing.calls, 2);
+      expect(cameras.requests, hasLength(2));
+      expect(routing.roadExclusions[1], hasLength(2));
+      expect(routing.preferredShapes[1], initial.points);
+      expect(routing.shapingRequests[1], isEmpty);
+      expect(routing.localRoadRequests[1], isFalse);
+      expect(result.baselineSeconds, initial.seconds);
+    },
+  );
+
+  test(
+    'newly discovered cameras can trigger more than ten complete road searches',
     () async {
       final routing = FakeRouting([
-        [testRoute()],
-        [testDetour()],
+        for (var i = 0; i <= 12; i++) [neighborhoodPath(i, count: 12)],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([
+          for (var i = 1; i <= 12; i++) neighborhoodCameras(i),
+        ]),
+      ).plan(longStopsFor(12), const RouteOptions(maxDetourMinutes: 30));
+      expect(result.routes.single.hits, isEmpty);
+      expect(result.constraintsSatisfied, isTrue);
+      expect(routing.calls, 13);
+    },
+  );
+
+  test(
+    'failed preferred request retries ordinary costing with the same exclusions',
+    () async {
+      final routing = _FailFirstBypass([
+        [neighborhoodPath(0, count: 1)],
+        [neighborhoodPath(1, count: 1)],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([neighborhoodCameras(1)]),
+      ).plan(longStopsFor(1), const RouteOptions());
+      expect(result.routes.single.hits, isEmpty);
+      expect(routing.calls, 3);
+      expect(routing.preferredShapes[1], isNotEmpty);
+      expect(routing.preferredShapes[2], isEmpty);
+      expect(routing.roadExclusions[1], routing.roadExclusions[2]);
+    },
+  );
+
+  test('retry keeps the originally selected travel-time budget', () async {
+    final cameras = FakeRouteCameras([
+      RouteCameraSnapshot(cameras: [], complete: true),
+      neighborhoodCameras(1),
+    ]);
+    final selected = neighborhoodPath(0, count: 1);
+    final bypass = neighborhoodPath(1, count: 1);
+    final model = RouteViewModel(
+      planner: RoutePlanner(
+        routing: FakeRouting([
+          [selected],
+          [bypass],
+        ]),
+        cameras: cameras,
+      ),
+      geocoder: FakeRouteGeocoder(),
+    );
+    addTearDown(model.dispose);
+    await model.calculate(stops: longStopsFor(1));
+    await model.select(0);
+    await model.checkSelectedRoute();
+    expect(model.selected!.path.seconds, bypass.seconds);
+    expect(model.plan!.baselineSeconds, selected.seconds);
+    await model.checkSelectedRoute();
+    expect(model.plan!.baselineSeconds, selected.seconds);
+    expect(model.selectedConstraintsSatisfied, isTrue);
+  });
+
+  test(
+    'long searches stop after 40 new-camera discoveries and keep the best checked path',
+    () async {
+      final routing = FakeRouting([
+        for (var i = 0; i <= 45; i++) [neighborhoodPath(i, count: 45)],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([
+          for (var i = 1; i <= 45; i++) neighborhoodCameras(i),
+        ]),
+      ).plan(longStopsFor(45), const RouteOptions(maxDetourMinutes: 60));
+      expect(routing.calls, RoutePlanner.maxAvoidancePasses + 1);
+      expect(result.routes.single.hits, hasLength(1));
+      expect(result.constraintsSatisfied, isFalse);
+    },
+  );
+
+  test(
+    'new camera on bypass triggers another departure and rejoin search',
+    () async {
+      final initial = neighborhoodPath(0, count: 1);
+      final first = neighborhoodPath(1, count: 1);
+      final second = neighborhoodPath(1, count: 1, height: 600);
+      final routing = FakeRouting([
+        [initial],
+        [first],
+        [second],
       ]);
       final cameras = FakeRouteCameras([
-        snapshot(),
+        neighborhoodCameras(1),
         RouteCameraSnapshot(
           cameras: [
-            testCamera(),
-            testCamera(id: 2, point: routePoint(0, -250)),
+            testCamera(point: routePoint(0, 0)),
+            testCamera(id: 2, point: routePoint(0, 300)),
           ],
           complete: true,
         ),
       ]);
-      final result = await RoutePlanner(routing: routing, cameras: cameras)
-          .plan(
-            testStops,
-            const RouteOptions(preference: RoutePreference.avoidMappedCoverage),
-          );
-      expect(result.constraintsSatisfied, isFalse);
-      expect(result.routes.every((r) => r.hits.isNotEmpty), isTrue);
-      expect(result.notices.join(' '), contains('No candidate met'));
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: cameras,
+      ).plan(longStopsFor(1), const RouteOptions());
+      expect(result.routes.single.hits, isEmpty);
+      expect(result.cameras, hasLength(2));
+      expect(routing.roadExclusions.last, hasLength(2));
     },
   );
-  test('detour limit cannot be silently relaxed', () async {
-    final planner = RoutePlanner(
-      routing: FakeRouting([
-        [testRoute()],
-        [testDetour(seconds: 1000)],
-      ]),
-      cameras: FakeRouteCameras([snapshot()]),
-    );
-    final result = await planner.plan(
-      testStops,
-      const RouteOptions(
-        preference: RoutePreference.avoidMappedCoverage,
-        maxDetourMinutes: 1,
-      ),
-    );
-    expect(result.constraintsSatisfied, isFalse);
-    expect(result.routes, hasLength(1));
-  });
-  RoutePath neighborhood(double north, double seconds) => testRoute(
-    seconds: seconds,
-    points: [
-      testStops.first.position,
-      routePoint(-200, north),
-      routePoint(200, north),
-      testStops.last.position,
-    ],
+
+  test(
+    'a valid bypass may leave much earlier and rejoin beyond the old windows',
+    () async {
+      final initial = neighborhoodPath(0);
+      final bypass = testRoute(
+        seconds: 150,
+        points: [
+          routePoint(-3000, 0),
+          routePoint(-3000, -2000),
+          routePoint(6000, -2000),
+          routePoint(6000, 0),
+        ],
+      );
+      final routing = FakeRouting([
+        [initial],
+        [bypass],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([neighborhoodCameras(2)]),
+      ).plan(longStops, const RouteOptions());
+      expect(result.constraintsSatisfied, isTrue);
+      expect(result.routes.single.path.points, bypass.points);
+      expect(routing.calls, 2);
+      expect(routing.preferredShapes.last, initial.points);
+      expect(routing.shapingRequests.last, isEmpty);
+    },
   );
 
-  test('duplicate exposed route broadens search into nearby streets', () async {
+  test('soft preference cannot drop a mandatory chosen street', () async {
+    final initial = neighborhoodPath(0, count: 1);
+    final guide = RouteShapingPoint(
+      id: 1,
+      legIndex: 0,
+      snap: RouteRoadSnap(
+        position: routePoint(-2000, 0),
+        label: 'Chosen street',
+        road: [routePoint(-2200, 0), routePoint(-1800, 0)],
+      ),
+    );
+    final bypass = testRoute(
+      seconds: 150,
+      points: [
+        routePoint(-3000, 0),
+        routePoint(-3000, -2000),
+        routePoint(3000, -2000),
+        routePoint(3000, 0),
+      ],
+    );
     final routing = FakeRouting([
-      [testRoute()],
-      [testRoute()],
-      [testDetour()],
+      [initial],
+      [bypass],
     ]);
-    final cameras = FakeRouteCameras([snapshot()]);
     final result = await RoutePlanner(
       routing: routing,
-      cameras: cameras,
-    ).plan(testStops, const RouteOptions());
-    expect(result.routes.single.path.seconds, 200);
-    expect(result.routes.single.hits, isEmpty);
-    expect(routing.localRoadRequests.first, isFalse);
-    expect(routing.localRoadRequests.skip(1).every((local) => local), isTrue);
-    expect(routing.exclusions[2], isNot(equals(routing.exclusions[1])));
-    expect(cameras.requests, hasLength(2));
-    expect(result.baselineSeconds, 100);
+      cameras: FakeRouteCameras([neighborhoodCameras(1)]),
+    ).plan(longStopsFor(1), const RouteOptions(), shapingPoints: [guide]);
+    expect(result.constraintsSatisfied, isFalse);
+    expect(result.notices.join(' '), contains('did not follow chosen streets'));
+    expect(
+      routing.shapingRequests.every((points) => points.single == guide),
+      isTrue,
+    );
   });
 
   test(
-    'continues after success and retains the three most efficient routes',
+    'failed or ignored exclusions retain marked route without false success',
     () async {
       final routing = FakeRouting([
         [testRoute()],
-        [neighborhood(-200, 300)],
-        [
-          neighborhood(-250, 240),
-          neighborhood(-300, 180),
-          neighborhood(-350, 210),
-          neighborhood(-400, 170),
-          neighborhood(-450, 1100),
-        ],
       ]);
       final result = await RoutePlanner(
         routing: routing,
         cameras: FakeRouteCameras([snapshot()]),
       ).plan(testStops, const RouteOptions());
-      expect(result.routes.map((r) => r.path.seconds), [170, 180, 210]);
-      expect(result.routes.every((r) => r.hits.isEmpty), isTrue);
-      expect(result.baselineSeconds, 100);
+      expect(result.routes.single.hits, hasLength(1));
+      expect(result.constraintsSatisfied, isFalse);
       expect(
-        routing.exclusions[2].length,
-        greaterThan(routing.exclusions[1].length),
+        result.notices.join(' '),
+        contains('best checked route remains visible'),
       );
       expect(
         routing.calls,
@@ -187,149 +300,175 @@ void main() {
   );
 
   test(
-    'new branch cameras disqualify an apparently faster alternative',
+    'camera outage retains selected route and labels it unverified',
     () async {
       final routing = FakeRouting([
         [testRoute()],
-        [neighborhood(-200, 200)],
-        [neighborhood(-350, 150)],
       ]);
-      final result =
-          await RoutePlanner(
-            routing: routing,
-            cameras: FakeRouteCameras([
-              snapshot(),
-              snapshot(),
-              RouteCameraSnapshot(
-                cameras: [
-                  testCamera(),
-                  testCamera(id: 2, point: routePoint(0, -400)),
-                ],
-                complete: true,
-              ),
-            ]),
-          ).plan(
-            testStops,
-            const RouteOptions(preference: RoutePreference.avoidMappedCoverage),
-          );
-      expect(result.routes.single.path.seconds, 200);
-      expect(result.routes.single.hits, isEmpty);
-    },
-  );
-
-  test(
-    'an incomplete branch camera check cannot claim successful avoidance',
-    () async {
-      final result =
-          await RoutePlanner(
-            routing: FakeRouting([
-              [testRoute()],
-              [testDetour()],
-              [neighborhood(-350, 150)],
-            ]),
-            cameras: FakeRouteCameras([
-              snapshot(),
-              snapshot(),
-              RouteCameraSnapshot(cameras: const [], complete: false),
-            ]),
-          ).plan(
-            testStops,
-            const RouteOptions(preference: RoutePreference.avoidMappedCoverage),
-          );
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([snapshot(complete: false)]),
+      ).plan(testStops, const RouteOptions());
+      expect(result.routes, hasLength(1));
       expect(result.cameraQueryComplete, isFalse);
       expect(result.constraintsSatisfied, isFalse);
-      expect(result.routes.first.path.seconds, 100);
+      expect(routing.calls, 3);
     },
   );
 
-  test(
-    'an unavailable branch does not discard success or stop other branches',
-    () async {
-      final result =
-          await RoutePlanner(
-            routing: _FailingBranchRouting([
-              [testRoute()],
-              [neighborhood(-200, 300)],
-              [],
-              [neighborhood(-350, 200)],
-            ]),
-            cameras: FakeRouteCameras([snapshot()]),
-          ).plan(
-            testStops,
-            const RouteOptions(preference: RoutePreference.avoidMappedCoverage),
-          );
-      expect(result.constraintsSatisfied, isTrue);
-      expect(result.routes.map((r) => r.path.seconds), [200, 300]);
-    },
-  );
+  test('detour time cannot be silently relaxed', () async {
+    final result = await RoutePlanner(
+      routing: FakeRouting([
+        [testRoute()],
+        [testDetour(seconds: 1000)],
+      ]),
+      cameras: FakeRouteCameras([snapshot()]),
+    ).plan(testStops, const RouteOptions(maxDetourMinutes: 1));
+    expect(result.constraintsSatisfied, isFalse);
+    expect(result.routes.single.path.seconds, 100);
+  });
 
   test(
-    'repeated geometry cannot make the graph search loop indefinitely',
+    'a slow preferred detour retries without preference inside the original time limit',
     () async {
       final routing = FakeRouting([
         [testRoute()],
+        [testDetour(seconds: 1000)],
+        [testDetour(seconds: 200)],
       ]);
-      final result =
-          await RoutePlanner(
-            routing: routing,
-            cameras: FakeRouteCameras([snapshot()]),
-          ).plan(
-            testStops,
-            const RouteOptions(preference: RoutePreference.avoidMappedCoverage),
-          );
-      expect(result.constraintsSatisfied, isFalse);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([snapshot()]),
+      ).plan(testStops, const RouteOptions(maxDetourMinutes: 3));
+      expect(result.constraintsSatisfied, isTrue);
+      expect(result.routes.single.path.seconds, 200);
+      expect(result.baselineSeconds, 100);
+      expect(routing.preferredShapes[1], isNotEmpty);
+      expect(routing.preferredShapes[2], isEmpty);
+      expect(routing.roadExclusions[2], routing.roadExclusions[1]);
       expect(
-        routing.calls,
-        lessThanOrEqualTo(RoutePlanner.maxAvoidancePasses + 1),
+        result.notices.join(' '),
+        contains('exceeded the detour time limit'),
       );
-      expect(result.routes, hasLength(1));
     },
   );
+
   test(
-    'failed camera query returns ordinary routes with unverified coverage',
+    'prefetched cameras are checked without spending perimeter on unused roads',
     () async {
       final routing = FakeRouting([
-        [testRoute(), testDetour()],
+        [neighborhoodPath(0, count: 1)],
+        [neighborhoodPath(1, count: 1, height: 600)],
       ]);
       final result = await RoutePlanner(
         routing: routing,
         cameras: FakeRouteCameras([
           RouteCameraSnapshot(
-            cameras: const [],
-            complete: false,
-            notice: 'Source timed out',
+            cameras: [
+              testCamera(point: routePoint(0, 0)),
+              testCamera(id: 2, point: routePoint(0, 300)),
+            ],
+            complete: true,
           ),
         ]),
-      ).plan(testStops, const RouteOptions());
-      expect(result.cameraQueryComplete, isFalse);
-      expect(result.constraintsSatisfied, isFalse);
-      expect(result.routes.first.path.seconds, 100);
-      expect(routing.calls, 1);
+      ).plan(longStopsFor(1), const RouteOptions());
+      expect(result.constraintsSatisfied, isTrue);
+      expect(routing.calls, 2);
+      expect(routing.roadExclusions[1], hasLength(1));
+      expect(result.cameras, hasLength(2));
     },
   );
-  test('Flock-only excludes other vendors; all includes them', () async {
-    final cameras = FakeRouteCameras([
-      RouteCameraSnapshot(cameras: [testCamera(flock: false)], complete: true),
-    ]);
-    final planner = RoutePlanner(
-      routing: FakeRouting([
-        [testRoute()],
-      ]),
-      cameras: cameras,
-    );
-    final flock = await planner.plan(
-      testStops,
-      const RouteOptions(cameraFilter: RouteCameraFilter.flock),
-    );
-    expect(flock.routes.single.hits, isEmpty);
-    final all = await planner.plan(testStops, const RouteOptions());
-    expect(all.routes.single.hits, hasLength(1));
-  });
+
   test(
-    'fastest route still reports exposure but does not request detours',
+    'dense camera route stays within the provider perimeter limit',
+    () async {
+      const count = 24;
+      final initial = neighborhoodPath(0, count: count);
+      final clear = neighborhoodPath(count, count: count);
+      final routing = _LimitedRouting([
+        [clear],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([neighborhoodCameras(count)]),
+      ).refine(longStopsFor(count), const RouteOptions(), initial);
+      expect(
+        result.constraintsSatisfied,
+        isTrue,
+        reason: result.notices.join('\n'),
+      );
+      expect(result.routes.single.hits, isEmpty);
+      expect(result.cameras, hasLength(count));
+      expect(routing.calls, 1);
+      expect(routing.roadExclusions.single, hasLength(count));
+    },
+  );
+
+  test(
+    'another road inside the same camera area adds a new road block',
+    () async {
+      final nearby = testRoute(
+        points: [
+          routePoint(-200, 50),
+          routePoint(-200, 100),
+          routePoint(200, 100),
+          routePoint(200, 50),
+        ],
+      );
+      final routing = FakeRouting([
+        [nearby],
+        [testDetour()],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([snapshot()]),
+      ).refine(testStops, const RouteOptions(), testRoute());
+      expect(result.constraintsSatisfied, isTrue);
+      expect(result.routes.single.path.points, testDetour().points);
+      expect(routing.roadExclusions.map((p) => p.length), [1, 2]);
+      expect(
+        routing.roadExclusions.last.first,
+        routing.roadExclusions.first.first,
+      );
+      expect(
+        routing.roadExclusions.last.last,
+        isNot(routing.roadExclusions.last.first),
+      );
+    },
+  );
+
+  test(
+    'a partial detour query invalidates earlier cached camera assessments',
+    () async {
+      final initial = neighborhoodPath(0, count: 1);
+      final routing = FakeRouting([
+        [initial],
+        [neighborhoodPath(1, count: 1)],
+      ]);
+      final result = await RoutePlanner(
+        routing: routing,
+        cameras: FakeRouteCameras([
+          neighborhoodCameras(1),
+          RouteCameraSnapshot(
+            cameras: [testCamera(id: 2, point: routePoint(1000, 0))],
+            complete: false,
+          ),
+        ]),
+      ).plan(longStopsFor(1), const RouteOptions());
+      // The complete original remains preferred to an incompletely checked
+      // bypass, but the newly discovered camera still marks that original.
+      expect(result.routes.single.path.points, initial.points);
+      expect(result.routes.single.hits, hasLength(2));
+      expect(result.cameraQueryComplete, isTrue);
+      expect(result.constraintsSatisfied, isFalse);
+    },
+  );
+
+  test(
+    'fastest selection checks cameras but does not search detours',
     () async {
       final routing = FakeRouting([
-        [testDetour(), testRoute()],
+        [testRoute()],
       ]);
       final result =
           await RoutePlanner(
@@ -339,57 +478,221 @@ void main() {
             testStops,
             const RouteOptions(preference: RoutePreference.fastest),
           );
-      expect(result.routes.first.path.seconds, 100);
-      expect(result.routes.first.hits, hasLength(1));
+      expect(result.routes.single.hits, hasLength(1));
       expect(routing.calls, 1);
     },
   );
+
   test(
-    'editing stops invalidates a pending route without late updates',
+    'map camera omitted by corridor provider still causes a detour',
     () async {
-      final routing = _DelayedRouting();
-      final cameras = FakeRouteCameras([snapshot()]);
+      final planner = RoutePlanner(
+        routing: FakeRouting([
+          [testRoute()],
+          [testDetour()],
+        ]),
+        cameras: FakeRouteCameras([
+          RouteCameraSnapshot(cameras: [], complete: true),
+        ]),
+      );
+      planner.rememberCameras([testCamera()]);
+      final result = await planner.plan(testStops, const RouteOptions());
+      expect(result.routes.single.hits, isEmpty);
+      expect(result.routes.single.path.seconds, 200);
+    },
+  );
+
+  test(
+    'late map camera marks a visible route and permits another search',
+    () async {
       final model = RouteViewModel(
-        planner: RoutePlanner(routing: routing, cameras: cameras),
+        planner: RoutePlanner(
+          routing: FakeRouting([
+            [testRoute()],
+          ]),
+          cameras: FakeRouteCameras([
+            RouteCameraSnapshot(cameras: [], complete: true),
+          ]),
+        ),
         geocoder: FakeRouteGeocoder(),
       );
       addTearDown(model.dispose);
-      final pending = model.calculate(stops: testStops);
-      model.setStop(0, RouteStop('New start', routePoint(-300, 100)));
-      routing.pending.complete([testRoute()]);
-      expect(await pending, isNull);
-      expect(model.plan, isNull);
-      expect(model.busy, isFalse);
-      expect(cameras.requests, isEmpty);
+      await model.calculate(stops: testStops);
+      await model.select(0);
+      model.observeCameras([testCamera()]);
+      expect(model.selected!.hits, hasLength(1));
+      expect(model.selectedConstraintsSatisfied, isFalse);
+      expect(model.statusMessage, contains('camera areas remain'));
     },
   );
-  test('disposing while routing does not notify or query cameras', () async {
+
+  test('editing cancels late proposal updates', () async {
     final routing = _DelayedRouting();
     final cameras = FakeRouteCameras([snapshot()]);
     final model = RouteViewModel(
       planner: RoutePlanner(routing: routing, cameras: cameras),
       geocoder: FakeRouteGeocoder(),
     );
+    addTearDown(model.dispose);
     final pending = model.calculate(stops: testStops);
-    model.dispose();
+    model.setStop(0, testStops.last);
     routing.pending.complete([testRoute()]);
     expect(await pending, isNull);
+    expect(model.plan, isNull);
     expect(cameras.requests, isEmpty);
   });
-  test('invalid settings fail before issuing network requests', () async {
-    final routing = FakeRouting([
-      [testRoute()],
-    ]);
+
+  test(
+    'canceling a camera search retains the displayed path and ignores late checks',
+    () async {
+      final cameras = _DelayedCameras();
+      final model = RouteViewModel(
+        planner: RoutePlanner(
+          routing: FakeRouting([
+            [testRoute()],
+          ]),
+          cameras: cameras,
+        ),
+        geocoder: FakeRouteGeocoder(),
+      );
+      addTearDown(model.dispose);
+      await model.calculate(stops: testStops);
+      final checking = model.select(0);
+      model.cancel();
+      final visible = model.plan;
+      cameras.pending.complete(snapshot());
+      await checking;
+      expect(model.plan, same(visible));
+      expect(model.selected, isNotNull);
+      expect(model.busy, isFalse);
+      expect(model.plan!.cameraQueryComplete, isFalse);
+    },
+  );
+
+  test('invalid settings fail without a network request', () async {
+    final routing = FakeRouting([]);
     final planner = RoutePlanner(
       routing: routing,
-      cameras: FakeRouteCameras([snapshot()]),
+      cameras: FakeRouteCameras([]),
     );
     await expectLater(
-      planner.plan(testStops, const RouteOptions(maxDetourMinutes: -1)),
+      planner.propose(testStops, const RouteOptions(maxDetourMinutes: -1)),
       throwsA(isA<RoutingException>()),
     );
     expect(routing.calls, 0);
   });
+
+  test('stale search callbacks cannot change rearranged or disposed stops', () {
+    final model = RouteViewModel(
+      planner: RoutePlanner(
+        routing: FakeRouting([]),
+        cameras: FakeRouteCameras([]),
+      ),
+      geocoder: FakeRouteGeocoder(),
+    );
+    final selection = model.stopSelection(0);
+    model.reverseStops();
+    selection(testStops.first);
+    expect(model.stops, [null, null]);
+    final disposedSelection = model.stopSelection(0);
+    model.dispose();
+    expect(() => disposedSelection(testStops.first), returnsNormally);
+  });
+}
+
+List<RouteStop> get longStops => longStopsFor(2);
+List<RouteStop> longStopsFor(int count) => [
+  RouteStop('Start', routePoint(-3000, 0)),
+  RouteStop('End', routePoint((count - 1) * 3000 + 3000, 0)),
+];
+RoutePath neighborhoodPath(
+  int bypasses, {
+  int count = 2,
+  double height = 300,
+}) => testRoute(
+  seconds: 100 + bypasses * 30,
+  points: [
+    longStopsFor(count).first.position,
+    for (var i = 0; i < bypasses; i++) ...[
+      routePoint(i * 3000 - 200, 0),
+      routePoint(i * 3000 - 200, height),
+      routePoint(i * 3000 + 200, height),
+      routePoint(i * 3000 + 200, 0),
+    ],
+    longStopsFor(count).last.position,
+  ],
+);
+RouteCameraSnapshot neighborhoodCameras(int count) => RouteCameraSnapshot(
+  cameras: [
+    for (var i = 0; i < count; i++)
+      testCamera(id: i + 1, point: routePoint(i * 3000, 0)),
+  ],
+  complete: true,
+);
+
+// Model the public provider's actual limits, rather than returning a detour
+// for requests which the live service rejects before path finding begins.
+class _LimitedRouting extends FakeRouting {
+  _LimitedRouting(super.responses);
+  @override
+  Future<List<RoutePath>> routes(
+    List<RouteStop> stops, {
+    List<List<LatLng>> excludePolygons = const [],
+    List<LatLng> excludeLocations = const [],
+    bool preferLocalRoads = false,
+    List<RouteShapingPoint> shapingPoints = const [],
+    List<LatLng> preferredShape = const [],
+  }) async {
+    final result = await super.routes(
+      stops,
+      excludePolygons: excludePolygons,
+      excludeLocations: excludeLocations,
+      preferLocalRoads: preferLocalRoads,
+      shapingPoints: shapingPoints,
+      preferredShape: preferredShape,
+    );
+    var perimeter = 0.0;
+    var vertices = 0;
+    for (final polygon in excludePolygons) {
+      vertices += polygon.length;
+      for (var i = 0; i < polygon.length; i++) {
+        perimeter += const Distance()(
+          polygon[i],
+          polygon[(i + 1) % polygon.length],
+        );
+      }
+    }
+    if (perimeter > 10000 || vertices > 100 || excludeLocations.length > 50) {
+      throw const RoutingException(
+        'Exceeded public provider exclusion limits.',
+      );
+    }
+    return result;
+  }
+}
+
+class _FailFirstBypass extends FakeRouting {
+  _FailFirstBypass(super.responses);
+  @override
+  Future<List<RoutePath>> routes(
+    List<RouteStop> stops, {
+    List<List<LatLng>> excludePolygons = const [],
+    List<LatLng> excludeLocations = const [],
+    bool preferLocalRoads = false,
+    List<RouteShapingPoint> shapingPoints = const [],
+    List<LatLng> preferredShape = const [],
+  }) async {
+    final result = await super.routes(
+      stops,
+      excludePolygons: excludePolygons,
+      excludeLocations: excludeLocations,
+      preferLocalRoads: preferLocalRoads,
+      shapingPoints: shapingPoints,
+      preferredShape: preferredShape,
+    );
+    if (calls == 2) throw const RoutingException('No nearby exit.');
+    return result;
+  }
 }
 
 class _DelayedRouting implements RoutingRepository {
@@ -398,27 +701,15 @@ class _DelayedRouting implements RoutingRepository {
   Future<List<RoutePath>> routes(
     List<RouteStop> stops, {
     List<List<LatLng>> excludePolygons = const [],
+    List<LatLng> excludeLocations = const [],
     bool preferLocalRoads = false,
     List<RouteShapingPoint> shapingPoints = const [],
+    List<LatLng> preferredShape = const [],
   }) => pending.future;
 }
 
-class _FailingBranchRouting extends FakeRouting {
-  _FailingBranchRouting(super.responses);
-
+class _DelayedCameras implements RouteCameraRepository {
+  final pending = Completer<RouteCameraSnapshot>();
   @override
-  Future<List<RoutePath>> routes(
-    List<RouteStop> stops, {
-    List<List<LatLng>> excludePolygons = const [],
-    bool preferLocalRoads = false,
-    List<RouteShapingPoint> shapingPoints = const [],
-  }) async {
-    final result = await super.routes(
-      stops,
-      excludePolygons: excludePolygons,
-      preferLocalRoads: preferLocalRoads,
-    );
-    if (calls == 3) throw const RoutingException('No route for this branch.');
-    return result;
-  }
+  Future<RouteCameraSnapshot> along(List<RoutePath> paths) => pending.future;
 }

@@ -27,8 +27,10 @@ class ValhallaRoutingService
   Future<List<RoutePath>> routes(
     List<RouteStop> stops, {
     List<List<LatLng>> excludePolygons = const [],
+    List<LatLng> excludeLocations = const [],
     bool preferLocalRoads = false,
     List<RouteShapingPoint> shapingPoints = const [],
+    List<LatLng> preferredShape = const [],
   }) async {
     if (stops.length < 2 ||
         stops.length > 8 ||
@@ -36,11 +38,31 @@ class ValhallaRoutingService
       throw const RoutingException('Choose 2–8 valid route stops.');
     }
     validateShapingPoints(shapingPoints, stops.length);
-    if (excludePolygons.length > 100) {
-      throw const RoutingException(
-        'Too many camera areas for one avoidance request.',
-      );
+    if (excludeLocations.any((p) => !validRouteCoordinate(p))) {
+      throw const RoutingException('Invalid road exclusion location.');
     }
+    if (preferredShape.isNotEmpty &&
+        (preferredShape.length < 2 ||
+            preferredShape.any((p) => !validRouteCoordinate(p)))) {
+      throw const RoutingException('Invalid preferred route geometry.');
+    }
+    final roadExclusions = _groupExclusions(excludeLocations)
+      ..sort((a, b) => b.radius.compareTo(a.radius));
+    // Use the polygon allowance for any small, isolated crossings that cannot
+    // share a location radius. Triangles enclose the entire exclusion circle;
+    // larger groups stay in exclude_locations to minimize polygon perimeter.
+    final polygons = [
+      ...excludePolygons,
+      for (final exclusion in roadExclusions.skip(50))
+        [
+          for (final bearing in [0.0, 120.0, 240.0])
+            const Distance().offset(
+              exclusion.point,
+              exclusion.radius * 2,
+              bearing,
+            ),
+        ],
+    ];
     final response = await client
         .post(
           endpoint,
@@ -70,21 +92,50 @@ class ValhallaRoutingService
               ],
             ],
             'costing': 'auto',
-            if (preferLocalRoads)
+            if (preferLocalRoads ||
+                excludePolygons.isNotEmpty ||
+                excludeLocations.isNotEmpty ||
+                preferredShape.isNotEmpty)
               'costing_options': {
                 'auto': {
-                  'use_highways': 0,
-                  'use_living_streets': 1,
-                  'use_distance': 0.5,
+                  if (preferLocalRoads) ...{
+                    'use_highways': 0,
+                    'use_living_streets': 1,
+                    'use_distance': 0.5,
+                  },
                   'disable_hierarchy_pruning': true,
                 },
               },
+            if (preferredShape.isNotEmpty)
+              'linear_cost_factors': [
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'LineString',
+                    'coordinates': [
+                      for (final p in preferredShape) [p.longitude, p.latitude],
+                    ],
+                  },
+                  'properties': {'factor': 0.8},
+                },
+              ],
             'units': 'kilometers',
             'language': 'en-US',
             'alternates': stops.length == 2 && shapingPoints.isEmpty ? 2 : 0,
-            if (excludePolygons.isNotEmpty)
+            if (excludeLocations.isNotEmpty)
+              'exclude_locations': [
+                for (final exclusion in roadExclusions.take(50))
+                  {
+                    'lat': exclusion.point.latitude,
+                    'lon': exclusion.point.longitude,
+                    'radius': exclusion.radius,
+                    'search_cutoff': math.max(10, exclusion.radius + 5),
+                    'node_snap_tolerance': 0,
+                  },
+              ],
+            if (polygons.isNotEmpty)
               'exclude_polygons': [
-                for (final polygon in excludePolygons)
+                for (final polygon in polygons)
                   [
                     for (final point in [...polygon, polygon.first])
                       [point.longitude, point.latitude],
@@ -94,9 +145,16 @@ class ValhallaRoutingService
         )
         .timeout(const Duration(seconds: 35));
     if (response.statusCode != 200) {
+      String? detail;
+      try {
+        final body = jsonDecode(response.body);
+        if (body is Map && body['error'] is String) detail = body['error'];
+      } catch (_) {
+        /* The provider may return a non-JSON error page. */
+      }
       throw RoutingException(
         'Routing service returned HTTP ${response.statusCode}. '
-        'A road route may be unavailable with these stops or exclusions.',
+        '${detail ?? 'A road route may be unavailable with these stops or exclusions.'}',
       );
     }
     try {
@@ -106,8 +164,13 @@ class ValhallaRoutingService
         for (final alternate in data['alternates'] as List? ?? const [])
           (alternate as Map)['trip'] as Map<String, dynamic>,
       ];
+      final notices = <String>[
+        for (final warning in data['warnings'] as List? ?? const [])
+          if (warning is Map && warning['description'] is String)
+            'Routing provider: ${warning['description']}',
+      ];
       final paths = trips
-          .map(_parseTrip)
+          .map((trip) => _parseTrip(trip, notices))
           .map((p) => constrainRoutePath(p, shapingPoints))
           .whereType<RoutePath>()
           .toList();
@@ -126,7 +189,7 @@ class ValhallaRoutingService
     }
   }
 
-  RoutePath _parseTrip(Map<String, dynamic> trip) {
+  RoutePath _parseTrip(Map<String, dynamic> trip, List<String> notices) {
     if (trip['status'] != 0) {
       throw const RoutingException(
         'The routing service could not find a road route.',
@@ -164,6 +227,7 @@ class ValhallaRoutingService
     }
     return RoutePath(
       points: points,
+      notices: notices,
       maneuvers: maneuvers,
       legEndIndices: legEnds,
       meters: _nonnegative(trip['summary']['length']) * scale,
@@ -265,6 +329,53 @@ class ValhallaRoutingService
     }
     return value.toDouble();
   }
+}
+
+/// Keep every exposed crossing covered while fitting the public provider's
+/// 50-location limit. Only nearby groups can merge: 200 m is its maximum search
+/// radius. The planner still validates the full returned geometry afterwards.
+List<_RoadExclusion> _groupExclusions(List<LatLng> points) {
+  final groups = [for (final point in points) _RoadExclusion(point, 1)];
+  while (groups.length > 50) {
+    _RoadExclusion? best;
+    var first = -1, second = -1;
+    for (var i = 0; i < groups.length; i++) {
+      for (var j = i + 1; j < groups.length; j++) {
+        final a = groups[i], b = groups[j];
+        final distance = const Distance().as(
+          LengthUnit.Meter,
+          a.point,
+          b.point,
+        );
+        final radius = math.max(
+          math.max(a.radius, b.radius),
+          (distance + a.radius + b.radius) / 2,
+        );
+        if (radius > 199 || (best != null && radius >= best.radius)) continue;
+        final fraction = distance == 0
+            ? 0.0
+            : ((radius - a.radius) / distance).clamp(0.0, 1.0);
+        final center = LatLng(
+          a.point.latitude + (b.point.latitude - a.point.latitude) * fraction,
+          a.point.longitude +
+              (b.point.longitude - a.point.longitude) * fraction,
+        );
+        best = _RoadExclusion(center, radius + 0.1);
+        first = i;
+        second = j;
+      }
+    }
+    if (best == null) break; // Never truncate distant exclusions to fit a cap.
+    groups[first] = best;
+    groups.removeAt(second);
+  }
+  return groups;
+}
+
+class _RoadExclusion {
+  const _RoadExclusion(this.point, this.radius);
+  final LatLng point;
+  final double radius;
 }
 
 List<LatLng> decodePolyline6(String encoded) {

@@ -129,5 +129,6 @@ RoutePath? constrainRoutePath(RoutePath path, List<RouteShapingPoint> anchors) {
     seconds: path.seconds,
     legEndIndices: path.legEndIndices,
     shapingPositions: matches,
+    notices: path.notices,
   );
 }

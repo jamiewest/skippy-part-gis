@@ -39,23 +39,32 @@ Atlas is a map-first public GIS and civic data explorer for the United States. *
    - Select **Riverside County, CA** and expand **Household education** in the sidebar/sheet.
    - Select the top tract (e.g. **Tract 406.09**) to center the map on that Census tract and inspect the ACS 5-year estimate (householders with a bachelor's degree or higher), survey release attribution, and 90% margin of error via Esri's public keyless ACS feature service.
 
-4. **Optional AI Assistant & On-Device Dictation**
+4. **Route Builder & Crowdsourced ALPR Layer (Informational Routing)**
+   - Open **Route builder** (bottom toolbar **Route** on phone or FAB on desktop/tablet) to plan driving routes between user-chosen stops via Valhalla (`valhalla1.openstreetmap.de`) and Photon (`photon.komoot.io`).
+   - Users can optionally choose **Lower camera exposure** or **Avoid mapped coverage** and filter **All ALPRs, including Flock** vs. **Known Flock readers only**.
+   - **Data provenance & safety:** Mapped reader points come strictly from public crowdsourced OpenStreetMap tags (`man_made=surveillance` and `surveillance:type=ALPR`) queried via Overpass API (`overpass-api.de`). Atlas does not access camera feeds, license plate images, or live telemetry, and reports incomplete queries or unmet constraints plainly.
+
+5. **Optional AI Assistant & On-Device Dictation**
    - The AI chat panel is closed by default and AI providers are only initialized when opened.
-   - Users can choose **Apple** (on-device Apple Intelligence where supported, with an explicit opt-in toggle for Private Cloud Compute) or enter their own API key for **Anthropic**, **OpenAI**, or **Google Gemini**.
+   - Users can choose **Apple** (on-device Apple Intelligence where supported; Private Cloud Compute is hidden unless explicitly enabled at build time with an approved entitlement) or enter their own API key for **Anthropic**, **OpenAI**, or **Google Gemini**.
    - Before sending any message to a cloud provider, Atlas displays an explicit permission dialog naming the recipient provider (`Share this chat with <Provider>?`) and explaining what allowlisted map context may be included (viewport bounds, selected situs address/APN, GIS field names, Census estimates; owner values are always excluded).
-   - On macOS, user-entered API keys are kept in memory only for the current session (never read from or written to the macOS login Keychain).
+   - On macOS, user-entered API keys are kept in memory only for the current session (never read from or written to the macOS login Keychain). On iOS/iPadOS, keys are stored locally in the iOS Keychain until cleared.
    - Dictation (microphone button in the assistant composer) uses on-device Apple speech recognition (`SpeechAnalyzer` / `SFSpeechRecognizer`) and only requests Microphone and Speech Recognition permissions when tapped.
+
+6. **External Web Research & Default Basemap**
+   - Tapping **Research** on a selected property or **Research source** on a layer opens the URL in an in-app Safari sheet (`SFSafariViewController` on iOS via `url_launcher`) or the default browser on macOS, without an embedded `WKWebView`.
+   - Default topographic basemap tiles load over HTTPS from **USGS The National Map** (`basemap.nationalmap.gov`, U.S. Federal Public Domain) unless a custom tile template is configured at build time (`ATLAS_BASEMAP_TILE_URL`).
 
 ### Entitlements & Usage Descriptions Justification
 
 - **macOS App Sandbox (`Release.entitlements`)**:
   - `com.apple.security.app-sandbox`: App Sandbox enabled.
-  - `com.apple.security.network.client`: Outbound HTTPS connections from the user's device to public GIS/Census/OpenStreetMap endpoints and user-selected AI providers.
+  - `com.apple.security.network.client`: Outbound HTTPS connections from the user's device to public GIS/Census/USGS/OpenStreetMap endpoints and user-selected AI providers.
   - `com.apple.security.device.audio-input`: Optional voice dictation in the assistant composer.
   - `com.apple.security.files.user-selected.read-write`: Used only when the user clicks **Save CSV** on a drawn-area address export and explicitly picks a destination in the native macOS `NSSavePanel` (`MainFlutterWindow.swift`).
 - **iOS (`Info.plist`)**:
   - `NSMicrophoneUsageDescription` & `NSSpeechRecognitionUsageDescription`: Requested only if the user taps the dictation microphone in the AI assistant composer.
-  - `UIFileSharingEnabled` & `LSSupportsOpeningDocumentsInPlace`: Allows the user to access CSV address exports saved via **Save CSV** inside the **Atlas** folder in the iOS **Files** app.
+  - `UIFileSharingEnabled` & `LSSupportsOpeningDocumentsInPlace`: Allows the user to access CSV address exports saved via **Save CSV** inside the **Atlas** folder in the iOS **Files** app. The app's internal SQLite snapshot database (`riverside_atlas`) is stored separately in `Application Support` so database files are never exposed in the Files app.
 
 ---
 
@@ -63,7 +72,9 @@ Atlas is a map-first public GIS and civic data explorer for the United States. *
 
 - [x] **Design and implement dedicated Settings and About pages** (accessible from the desktop/tablet sidebar Settings button, phone **Map tools → Settings / About Atlas**, and macOS `Atlas → Settings…` `⌘,`):
   - **Settings page:** persisted theme mode (`System` / `Light` / `Dark`), active county live/offline data-mode & snapshot summary, AI assistant & privacy summary (without pre-initializing AI), and About/Licenses navigation.
-  - **About page:** app version/copyright, in-app Privacy summary (plus optional `ATLAS_PRIVACY_POLICY_URL` link), OpenStreetMap (ODbL) / U.S. Census / Esri / agency / Photon / Valhalla attributions, and Open Source Licenses (`showLicensePage`).
-- [ ] **Publish the Privacy Policy** at a stable HTTPS URL (see [privacy-policy.md](privacy-policy.md)), pass `--dart-define=ATLAS_PRIVACY_POLICY_URL=https://...` on release builds, and add that URL to App Store Connect.
-- [ ] **Complete GIS source & tile-usage sign-off** (see [gis-redistribution-checklist.md](gis-redistribution-checklist.md)), including production basemap tile policy for `tile.openstreetmap.org` and review of the embedded Google Search WebView.
+  - **About page:** app version/copyright, in-app Privacy summary (plus optional `ATLAS_PRIVACY_POLICY_URL` and `ATLAS_SUPPORT_URL` links), USGS / OpenStreetMap (ODbL) / U.S. Census / Esri / agency / Photon / Valhalla attributions, and Open Source Licenses (`showLicensePage`).
+- [x] **Replace embedded Google Search `WKWebView` with `SFSafariViewController` / external browser handoff** (`webview_flutter` removed).
+- [x] **Replace `tile.openstreetmap.org` default basemap with public-domain USGS The National Map** (and `--dart-define=ATLAS_BASEMAP_TILE_URL` override).
+- [x] **Move Drift SQLite database to `Application Support`** so `Documents/` in the iOS Files app contains only user-saved CSV exports.
+- [ ] **Publish the Privacy Policy** at a stable HTTPS URL (see [privacy-policy.md](privacy-policy.md)), pass `--dart-define=ATLAS_PRIVACY_POLICY_URL=https://...` (and `--dart-define=ATLAS_SUPPORT_URL=https://...`) on release builds, replace `[TODO]` placeholders, and add that URL to App Store Connect.
 - [ ] **Archive & upload via Xcode** with Distribution signing certificates (`Mac App Distribution` / `Apple Distribution`) and provisioning profiles for team `U352758U5C`.

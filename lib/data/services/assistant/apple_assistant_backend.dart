@@ -1,4 +1,5 @@
 import 'package:extensions/ai.dart';
+import 'package:flutter/foundation.dart';
 import 'package:foundation_models/foundation_models.dart' as apple;
 import 'package:riverside_atlas/data/services/assistant/assistant_backend.dart';
 
@@ -32,9 +33,12 @@ final class AppleAssistantBackend implements AssistantBackend {
     }
     final availability = await _model.availability();
     if (availability.isAvailable) return null;
+    final settingsApp = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'Settings'
+        : 'System Settings';
     return switch (availability.reason) {
       apple.ModelUnavailableReason.appleIntelligenceNotEnabled =>
-        'Turn on Apple Intelligence in System Settings, then retry.',
+        'Turn on Apple Intelligence in $settingsApp, then retry.',
       apple.ModelUnavailableReason.modelNotReady =>
         'Apple is still downloading its language model. Retry when it is ready.',
       apple.ModelUnavailableReason.deviceNotEligible =>
@@ -43,7 +47,7 @@ final class AppleAssistantBackend implements AssistantBackend {
         'Apple inference needs iOS or macOS 26 or later on an Apple '
             'Intelligence device. It is unavailable in a browser.',
       _ =>
-        'Apple Intelligence is not ready. ${cloud ? 'Check this app’s Private Cloud Compute entitlement and your iCloud account.' : 'Check System Settings and retry.'}',
+        'Apple Intelligence is not ready. ${cloud ? 'Check this app’s Private Cloud Compute entitlement and your iCloud account.' : 'Check $settingsApp and retry.'}',
     };
   }
 

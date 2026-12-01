@@ -592,7 +592,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('searches the selected address in the side panel', (
+  testWidgets('launches external Google search for the selected address', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1400, 900));
@@ -606,9 +606,9 @@ void main() {
         home: GisMapScreen(
           viewModel: viewModel,
           enableBaseMap: false,
-          googleSearchViewBuilder: (context, uri) {
+          onOpenWebSearch: (uri) async {
             requestedUri = uri;
-            return const Center(child: Text('Embedded Google results'));
+            return true;
           },
         ),
       ),
@@ -624,29 +624,25 @@ void main() {
     await tester.tap(find.byKey(const Key('google-address-search-button')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('google-search-panel')), findsOneWidget);
-    expect(find.text('Address • 3641 6TH ST, RIVERSIDE, CA 92501'), findsOne);
     expect(requestedUri?.host, 'www.google.com');
     expect(
       requestedUri?.queryParameters['q'],
       '3641 6TH ST, RIVERSIDE, CA 92501',
     );
-
-    await tester.tap(find.byKey(const Key('close-google-search-panel')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('google-search-panel')), findsNothing);
+    expect(find.byKey(const Key('google-address-search-button')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     viewModel.dispose();
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('opens Google research full screen on a phone-width window', (
+  testWidgets('launches Google research from a phone-width window', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(700, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final viewModel = _viewModel();
+    Uri? requestedUri;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -654,8 +650,10 @@ void main() {
         home: GisMapScreen(
           viewModel: viewModel,
           enableBaseMap: false,
-          googleSearchViewBuilder: (context, uri) =>
-              const ColoredBox(color: Colors.white),
+          onOpenWebSearch: (uri) async {
+            requestedUri = uri;
+            return true;
+          },
         ),
       ),
     );
@@ -668,16 +666,12 @@ void main() {
     await tester.tap(find.byKey(const Key('google-address-search-button')));
     await tester.pumpAndSettle();
 
+    expect(requestedUri?.host, 'www.google.com');
     expect(
-      tester.getSize(find.byKey(const Key('google-search-panel'))).width,
-      700,
+      requestedUri?.queryParameters['q'],
+      '3641 6TH ST, RIVERSIDE, CA 92501',
     );
     expect(tester.takeException(), isNull);
-
-    // Closing returns to the same property.
-    await tester.tap(find.byKey(const Key('close-google-search-panel')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('google-search-panel')), findsNothing);
     expect(find.byKey(const Key('share-property-button')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1445,12 +1439,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('opens the Google panel over the map on a tablet', (
+  testWidgets('launches Google research without squeezing the map on a tablet', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(834, 1194));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final viewModel = _viewModel();
+    Uri? requestedUri;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -1458,8 +1453,10 @@ void main() {
         home: GisMapScreen(
           viewModel: viewModel,
           enableBaseMap: false,
-          googleSearchViewBuilder: (context, uri) =>
-              const ColoredBox(color: Colors.white),
+          onOpenWebSearch: (uri) async {
+            requestedUri = uri;
+            return true;
+          },
         ),
       ),
     );
@@ -1474,9 +1471,7 @@ void main() {
     await tester.tap(find.byKey(const Key('google-address-search-button')));
     await tester.pump(const Duration(milliseconds: 300));
 
-    // A tablet has no third column to give the panel, so it slides over the
-    // map rather than squeezing it.
-    expect(find.byKey(const Key('google-search-panel')), findsOneWidget);
+    expect(requestedUri?.host, 'www.google.com');
     expect(
       tester.getSize(find.byKey(const Key('riverside-map'))).width,
       mapWidth,

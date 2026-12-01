@@ -44,8 +44,17 @@ class SharingScope extends InheritedWidget {
 
 /// Anchors native popovers to the action that opened them.
 Rect sharingOrigin(BuildContext context) {
-  final box = context.findRenderObject()! as RenderBox;
-  return box.localToGlobal(Offset.zero) & box.size;
+  final renderObject = context.findRenderObject();
+  if (renderObject is RenderBox &&
+      renderObject.hasSize &&
+      !renderObject.size.isEmpty) {
+    return renderObject.localToGlobal(Offset.zero) & renderObject.size;
+  }
+  final size = MediaQuery.maybeSizeOf(context);
+  if (size != null && !size.isEmpty) {
+    return Rect.fromLTWH(size.width / 2, size.height / 2, 1, 1);
+  }
+  return const Rect.fromLTWH(0, 0, 1, 1);
 }
 
 Future<void> shareProperty(BuildContext context, String text) async {

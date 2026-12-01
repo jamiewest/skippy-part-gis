@@ -61,6 +61,24 @@ void main() {
     expect(dictation.listening, isTrue);
   });
 
+  test(
+    'backgrounding during startup cancels late microphone capture',
+    () async {
+      final pending = Completer<void>();
+      host.startup = pending.future;
+      final start = dictation.start();
+      while (host.request == null) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      await dictation.stop();
+      pending.complete();
+      await start;
+      expect(host.cancellations, 1);
+      expect(dictation.listening, isFalse);
+      expect(dictation.busy, isFalse);
+    },
+  );
+
   test('disposing during native startup cancels the late capture', () async {
     final pending = Completer<void>();
     host.startup = pending.future;

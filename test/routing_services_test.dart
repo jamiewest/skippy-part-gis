@@ -71,6 +71,210 @@ void main() {
     },
   );
   test(
+    'road exclusions snap tightly and do not add mandatory stops or polygons',
+    () async {
+      final crossings = [routePoint(0, 50), routePoint(0, 100)];
+      final service = ValhallaRoutingService(
+        MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          expect(body['locations'], hasLength(2));
+          expect(body.containsKey('exclude_polygons'), isFalse);
+          expect(
+            body['costing_options']['auto']['disable_hierarchy_pruning'],
+            isTrue,
+          );
+          final exclusions = body['exclude_locations'] as List;
+          expect(exclusions, hasLength(2));
+          for (var i = 0; i < crossings.length; i++) {
+            expect(exclusions[i], {
+              'lat': crossings[i].latitude,
+              'lon': crossings[i].longitude,
+              'radius': 1,
+              'search_cutoff': 10,
+              'node_snap_tolerance': 0,
+            });
+          }
+          return http.Response(jsonEncode({'trip': trip()}), 200);
+        }),
+      );
+      await service.routes(testStops, excludeLocations: crossings);
+    },
+  );
+  test(
+    'nearby road exclusions fit the public cap without dropping any crossing',
+    () async {
+      final points = [
+        for (var i = 0; i < 30; i++) ...[
+          routePoint(i * 500, 0),
+          routePoint(i * 500 + 40, 0),
+        ],
+      ];
+      final service = ValhallaRoutingService(
+        MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          final groups = body['exclude_locations'] as List;
+          expect(groups, hasLength(50));
+          for (final point in points) {
+            expect(
+              groups.any(
+                (group) =>
+                    const Distance().as(
+                      LengthUnit.Meter,
+                      point,
+                      LatLng(
+                        (group['lat'] as num).toDouble(),
+                        (group['lon'] as num).toDouble(),
+                      ),
+                    ) <=
+                    (group['radius'] as num),
+              ),
+              isTrue,
+              reason: '$point was lost',
+            );
+          }
+          expect(groups.every((g) => g['radius'] <= 200), isTrue);
+          return http.Response(jsonEncode({'trip': trip()}), 200);
+        }),
+      );
+      await service.routes(testStops, excludeLocations: points);
+    },
+  );
+  test(
+    'isolated overflow crossings use compact polygons without being dropped',
+    () async {
+      final points = [for (var i = 0; i < 51; i++) routePoint(i * 1000, 0)];
+      final service = ValhallaRoutingService(
+        MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          expect(body['exclude_locations'], hasLength(50));
+          final ring = (body['exclude_polygons'] as List).single as List;
+          expect(ring, hasLength(4));
+          expect(ring.first, ring.last);
+          // The polygon is centered on the remaining road point, not a remote
+          // camera coordinate, and encloses its 1 m search radius.
+          final centerLat =
+              ring
+                  .take(3)
+                  .map((p) => (p[1] as num).toDouble())
+                  .reduce((a, b) => a + b) /
+              3;
+          final centerLon =
+              ring
+                  .take(3)
+                  .map((p) => (p[0] as num).toDouble())
+                  .reduce((a, b) => a + b) /
+              3;
+          final sent = (body['exclude_locations'] as List)
+              .map(
+                (p) => LatLng(
+                  (p['lat'] as num).toDouble(),
+                  (p['lon'] as num).toDouble(),
+                ),
+              )
+              .toList();
+          sent.add(LatLng(centerLat, centerLon));
+          expect(
+            points.every(
+              (point) => sent.any((p) => const Distance()(p, point) < 1),
+            ),
+            isTrue,
+          );
+          return http.Response(jsonEncode({'trip': trip()}), 200);
+        }),
+      );
+      await service.routes(testStops, excludeLocations: points);
+    },
+  );
+  test(
+    'soft corridor costs do not add stops and preserve ordered manual streets',
+    () async {
+      final manual = RouteShapingPoint(
+        id: 1,
+        legIndex: 0,
+        snap: RouteRoadSnap(
+          position: const LatLng(34.0005, -117),
+          label: 'Chosen road',
+          road: [const LatLng(34, -117), const LatLng(34.001, -117)],
+        ),
+      );
+      final preferred = [const LatLng(34, -117), const LatLng(34.002, -117)];
+      final service = ValhallaRoutingService(
+        MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          final locations = body['locations'] as List;
+          expect(locations.map((p) => p['type']), [
+            'break',
+            'through',
+            'break',
+            'break',
+          ]);
+          expect(locations.map((p) => p['lat']), [34, 34.0005, 34.001, 34.002]);
+          final factor = (body['linear_cost_factors'] as List).single as Map;
+          expect(factor['geometry']['coordinates'], [
+            [-117, 34],
+            [-117, 34.002],
+          ]);
+          expect(factor['properties']['factor'], 0.8);
+          expect(body['costing_options']['auto'], {
+            'disable_hierarchy_pruning': true,
+          });
+          expect(body['alternates'], 0);
+          return http.Response(
+            jsonEncode({
+              'trip': trip(legs: 2),
+              'warnings': [
+                {'description': 'Example provider warning', 'code': 999},
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      final paths = await service.routes(
+        const [
+          RouteStop('Start', LatLng(34, -117)),
+          RouteStop('Middle', LatLng(34.001, -117)),
+          RouteStop('End', LatLng(34.002, -117)),
+        ],
+        shapingPoints: [manual],
+        preferredShape: preferred,
+      );
+      expect(paths.single.legEndIndices, [1, 2]);
+      expect(paths.single.shapingPositions.keys, [1]);
+      expect(paths.single.notices.single, contains('Example provider warning'));
+    },
+  );
+  test(
+    'ordinary costing omits soft preference and retains exclusions',
+    () async {
+      final service = ValhallaRoutingService(
+        MockClient((request) async {
+          final body = jsonDecode(request.body) as Map;
+          expect(body.containsKey('linear_cost_factors'), isFalse);
+          expect(body['exclude_polygons'], hasLength(1));
+          expect(body['locations'], hasLength(2));
+          expect(body['alternates'], 2);
+          expect(
+            body['costing_options']['auto']['disable_hierarchy_pruning'],
+            isTrue,
+          );
+          return http.Response(jsonEncode({'trip': trip()}), 200);
+        }),
+      );
+      await service.routes(
+        testStops,
+        excludePolygons: [
+          [
+            const LatLng(34, -117),
+            const LatLng(34.001, -117),
+            const LatLng(34, -117.001),
+          ],
+        ],
+      );
+    },
+  );
+
+  test(
     'polyline6 rejects truncated data rather than drawing a straight fallback',
     () {
       expect(() => decodePolyline6('_'), throwsFormatException);
@@ -126,6 +330,32 @@ void main() {
       );
     }
   });
+  test(
+    'provider error details explain an unavailable camera exclusion route',
+    () async {
+      final service = ValhallaRoutingService(
+        MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'error': 'No path could be found for input',
+              'error_code': 442,
+            }),
+            400,
+          ),
+        ),
+      );
+      await expectLater(
+        service.routes(testStops),
+        throwsA(
+          isA<RoutingException>().having(
+            (error) => error.message,
+            'message',
+            contains('No path could be found for input'),
+          ),
+        ),
+      );
+    },
+  );
   test('coordinate search works without sending a geocoding request', () async {
     var calls = 0;
     final geocoder = PhotonRouteGeocoder(

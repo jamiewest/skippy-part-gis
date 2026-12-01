@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:riverside_atlas/app/atlas_info.dart';
+import 'package:riverside_atlas/data/services/assistant_settings_store.dart';
 import 'package:riverside_atlas/ui/features/map/widgets/workspace_layout.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -57,11 +58,14 @@ class AboutPage extends StatelessWidget {
   }
 
   void _showPrivacySummary(BuildContext context) {
+    final keyStorageNote = AssistantSettingsStore.sessionKeysOnly
+        ? 'keeps API keys in memory only.'
+        : 'stores entered API keys locally in the device Keychain until cleared.';
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Privacy & data summary'),
-        content: const SingleChildScrollView(
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -73,10 +77,10 @@ class AboutPage extends StatelessWidget {
                 'snapshots, and excluded from AI context.\n\n'
                 '• Live map, routing, Census, and ArcGIS queries connect '
                 'directly from your device to public agencies and '
-                'OpenStreetMap services.\n\n'
+                'open geospatial services.\n\n'
                 '• Optional AI chat remains closed until opened, requests '
                 'explicit permission before sending prompts to a named cloud '
-                'provider, and keeps macOS API keys in memory only.',
+                'provider, and $keyStorageNote',
               ),
             ],
           ),
@@ -95,6 +99,11 @@ class AboutPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final policyUri = atlasPrivacyPolicyUri;
+    final supportUri = atlasSupportUri;
+    final basemapUri = atlasBasemapAttributionUri;
+    final keyStorageNote = AssistantSettingsStore.sessionKeysOnly
+        ? 'keeps API keys in memory only.'
+        : 'stores entered API keys locally in the device Keychain until cleared.';
     final body = ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -163,31 +172,31 @@ class AboutPage extends StatelessWidget {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       '• No user accounts, advertising, analytics, or '
                       'third-party tracking SDKs.',
                     ),
-                    SizedBox(height: 6),
-                    Text(
+                    const SizedBox(height: 6),
+                    const Text(
                       '• Parcel owner fields are read locally only from '
                       'explicitly labelled public GIS sources, never cached in '
                       'offline snapshots, and excluded from AI context.',
                     ),
-                    SizedBox(height: 6),
-                    Text(
+                    const SizedBox(height: 6),
+                    const Text(
                       '• Live map and GIS requests connect directly from your '
-                      'device to public agencies and OpenStreetMap services.',
+                      'device to public agencies and open geospatial services.',
                     ),
-                    SizedBox(height: 6),
+                    const SizedBox(height: 6),
                     Text(
                       '• Optional AI chat stays closed until opened, asks '
                       'permission before sending prompts to a cloud provider, '
-                      'and keeps macOS API keys in memory only.',
+                      'and $keyStorageNote',
                     ),
                   ],
                 ),
@@ -201,6 +210,15 @@ class AboutPage extends StatelessWidget {
                   subtitle: Text(policyUri.toString()),
                   trailing: const Icon(Icons.open_in_new, size: 18),
                   onTap: () => _openExternal(context, policyUri),
+                ),
+              if (supportUri != null)
+                ListTile(
+                  key: const Key('about-support-link'),
+                  leading: const Icon(Icons.help_outline),
+                  title: const Text('Support'),
+                  subtitle: Text(supportUri.toString()),
+                  trailing: const Icon(Icons.open_in_new, size: 18),
+                  onTap: () => _openExternal(context, supportUri),
                 ),
               ListTile(
                 key: const Key('about-privacy-summary'),
@@ -225,11 +243,27 @@ class AboutPage extends StatelessWidget {
                 ),
               ),
               ListTile(
+                key: const Key('about-basemap-attribution'),
+                leading: const Icon(Icons.map_outlined),
+                title: Text(atlasBasemapAttribution),
+                subtitle: Text(
+                  atlasUsesCustomBasemap
+                      ? 'Configured basemap tile source'
+                      : 'Default topographic basemap tiles • U.S. Federal Public Domain',
+                ),
+                trailing: basemapUri != null
+                    ? const Icon(Icons.open_in_new, size: 18)
+                    : null,
+                onTap: basemapUri != null
+                    ? () => _openExternal(context, basemapUri)
+                    : null,
+              ),
+              ListTile(
                 key: const Key('about-osm-attribution'),
                 leading: const Icon(Icons.public_outlined),
                 title: const Text('OpenStreetMap'),
                 subtitle: const Text(
-                  'Basemap tiles and optional ALPR overlay • '
+                  'Optional ALPR overlay, geocoding & routing • '
                   '© OpenStreetMap contributors (ODbL)',
                 ),
                 trailing: const Icon(Icons.open_in_new, size: 18),

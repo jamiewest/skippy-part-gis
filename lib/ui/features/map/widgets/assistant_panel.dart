@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-
 import 'assistant_composer.dart';
-
+import 'workspace_layout.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:riverside_atlas/domain/models/assistant_settings.dart';
@@ -96,13 +95,16 @@ class _AssistantPanelState extends State<AssistantPanel>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _dictation.listening) {
+    if ((state != AppLifecycleState.resumed && _dictation.listening) ||
+        (state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
       _dictation.stop();
     }
   }
 
   void _onScroll() {
     if (!_transcript.hasClients) return;
+    _composer.readingOffset = _transcript.offset;
     _composer.followLatest = _transcript.position.extentAfter < 80;
     if (_composer.followLatest && _hasNewMessages && mounted) {
       setState(() => _hasNewMessages = false);
@@ -110,12 +112,17 @@ class _AssistantPanelState extends State<AssistantPanel>
   }
 
   void _scrollToEnd() {
+    if (widget.assistant.messages.isEmpty) {
+      _composer.followLatest = true;
+      _composer.readingOffset = 0;
+      if (mounted && _hasNewMessages) setState(() => _hasNewMessages = false);
+    }
     if (!_composer.followLatest) {
       if (mounted) setState(() => _hasNewMessages = true);
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _transcript.hasClients) {
+      if (mounted && _composer.followLatest && _transcript.hasClients) {
         _transcript.jumpTo(_transcript.position.maxScrollExtent);
       }
     });
@@ -206,7 +213,8 @@ class _AssistantPanelState extends State<AssistantPanel>
 
   Future<void> _mobileSettings() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      WorkspaceLayout.route(
+        context,
         builder: (context) => Scaffold(
           appBar: AppBar(title: const Text('AI settings')),
           body: SafeArea(
@@ -260,11 +268,21 @@ class _AssistantPanelState extends State<AssistantPanel>
   }
 
   Future<void> _editSettings() async {
-    final settings = await showDialog<AssistantSettings>(
-      context: context,
-      builder: (_) =>
-          AssistantSettingsDialog(settings: widget.assistant.settings!),
-    );
+    final settings = widget.compact
+        ? await Navigator.of(context).push<AssistantSettings>(
+            WorkspaceLayout.route(
+              context,
+              builder: (_) => AssistantSettingsDialog(
+                settings: widget.assistant.settings!,
+                fullScreen: true,
+              ),
+            ),
+          )
+        : await showDialog<AssistantSettings>(
+            context: context,
+            builder: (_) =>
+                AssistantSettingsDialog(settings: widget.assistant.settings!),
+          );
     if (mounted && settings != null) {
       await widget.assistant.configure(settings);
     }
@@ -281,260 +299,290 @@ class _AssistantPanelState extends State<AssistantPanel>
         listenable: widget.assistant,
         builder: (context, _) {
           final messages = widget.assistant.messages;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Material(
-                color: theme.colorScheme.surfaceContainerHigh,
-                child: Padding(
-                  padding: widget.compact
-                      ? const EdgeInsets.symmetric(horizontal: 8)
-                      : const EdgeInsets.fromLTRB(18, 10, 8, 10),
-                  child: Row(
-                    children: [
-                      if (widget.compact)
-                        TextButton.icon(
-                          key: const Key('assistant-map-button'),
-                          onPressed: widget.onClose,
-                          icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                          label: const Text('Map'),
-                        )
-                      else
-                        Icon(
-                          Icons.auto_awesome_outlined,
-                          size: 18,
-                          color: theme.colorScheme.primary,
+          return LayoutBuilder(
+            builder: (context, constraints) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Material(
+                  color: theme.colorScheme.surfaceContainerHigh,
+                  child: Padding(
+                    padding: widget.compact
+                        ? const EdgeInsets.symmetric(horizontal: 8)
+                        : const EdgeInsets.fromLTRB(18, 10, 8, 10),
+                    child: Row(
+                      children: [
+                        if (widget.compact)
+                          TextButton.icon(
+                            key: const Key('assistant-map-button'),
+                            onPressed: widget.onClose,
+                            icon: const Icon(
+                              Icons.arrow_back_ios_new,
+                              size: 18,
+                            ),
+                            label: const Text('Map'),
+                          )
+                        else
+                          Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 18,
+                            color: theme.colorScheme.primary,
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            widget.compact
+                                ? (MediaQuery.textScalerOf(context).scale(1) >
+                                          1.3
+                                      ? ''
+                                      : 'Ask AI')
+                                : widget.assistant.providerLabel,
+                            style: theme.textTheme.titleSmall,
+                          ),
                         ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          widget.compact
-                              ? (MediaQuery.textScalerOf(context).scale(1) > 1.3
-                                    ? ''
-                                    : 'Ask AI')
-                              : widget.assistant.providerLabel,
-                          style: theme.textTheme.titleSmall,
+                        if (messages.isNotEmpty)
+                          IconButton(
+                            key: const Key('assistant-clear-button'),
+                            tooltip: 'Start a new conversation',
+                            onPressed: widget.assistant.isThinking
+                                ? null
+                                : widget.assistant.clear,
+                            icon: const Icon(Icons.refresh, size: 18),
+                          ),
+                        if (widget.compact && widget.assistant.canConfigure)
+                          IconButton(
+                            key: const Key('assistant-settings-button'),
+                            tooltip: 'AI settings',
+                            onPressed: _dictation.listening || _dictation.busy
+                                ? null
+                                : _mobileSettings,
+                            icon: const Icon(Icons.tune),
+                          ),
+                        if (!widget.compact)
+                          IconButton(
+                            key: const Key('assistant-close-button'),
+                            tooltip: 'Close',
+                            onPressed: widget.onClose,
+                            icon: const Icon(Icons.close, size: 18),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                if (widget.contextLabel != null && constraints.maxHeight >= 300)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      widget.contextLabel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                if (widget.assistant.canConfigure && !widget.compact)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<AssistantProvider>(
+                            key: ValueKey(widget.assistant.settings!.provider),
+                            initialValue: widget.assistant.settings!.provider,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'AI provider',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            items: [
+                              for (final provider in AssistantProvider.values)
+                                DropdownMenuItem(
+                                  value: provider,
+                                  child: Text(provider.label),
+                                ),
+                            ],
+                            onChanged:
+                                widget.assistant.isThinking ||
+                                    widget.assistant.isConfiguring ||
+                                    _dictation.listening ||
+                                    _dictation.busy
+                                ? null
+                                : (provider) {
+                                    if (provider != null &&
+                                        provider !=
+                                            widget
+                                                .assistant
+                                                .settings!
+                                                .provider) {
+                                      widget.assistant.configure(
+                                        widget.assistant.settingsFor(provider),
+                                      );
+                                    }
+                                  },
+                          ),
                         ),
-                      ),
-                      if (messages.isNotEmpty)
-                        IconButton(
-                          key: const Key('assistant-clear-button'),
-                          tooltip: 'Start a new conversation',
-                          onPressed: widget.assistant.isThinking
-                              ? null
-                              : widget.assistant.clear,
-                          icon: const Icon(Icons.refresh, size: 18),
-                        ),
-                      if (widget.compact && widget.assistant.canConfigure)
                         IconButton(
                           key: const Key('assistant-settings-button'),
-                          tooltip: 'AI settings',
-                          onPressed: _dictation.listening || _dictation.busy
-                              ? null
-                              : _mobileSettings,
-                          icon: const Icon(Icons.tune),
-                        ),
-                      if (!widget.compact)
-                        IconButton(
-                          key: const Key('assistant-close-button'),
-                          tooltip: 'Close',
-                          onPressed: widget.onClose,
-                          icon: const Icon(Icons.close, size: 18),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              if (widget.contextLabel != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 6,
-                  ),
-                  child: Text(
-                    widget.contextLabel!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-              if (widget.assistant.canConfigure && !widget.compact)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<AssistantProvider>(
-                          key: ValueKey(widget.assistant.settings!.provider),
-                          initialValue: widget.assistant.settings!.provider,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'AI provider',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: [
-                            for (final provider in AssistantProvider.values)
-                              DropdownMenuItem(
-                                value: provider,
-                                child: Text(provider.label),
-                              ),
-                          ],
-                          onChanged:
+                          tooltip: 'AI provider settings',
+                          onPressed:
                               widget.assistant.isThinking ||
                                   widget.assistant.isConfiguring ||
                                   _dictation.listening ||
                                   _dictation.busy
                               ? null
-                              : (provider) {
-                                  if (provider != null &&
-                                      provider !=
-                                          widget.assistant.settings!.provider) {
-                                    widget.assistant.configure(
-                                      widget.assistant.settingsFor(provider),
-                                    );
-                                  }
-                                },
+                              : _editSettings,
+                          icon: const Icon(Icons.tune),
                         ),
-                      ),
-                      IconButton(
-                        key: const Key('assistant-settings-button'),
-                        tooltip: 'AI provider settings',
-                        onPressed:
-                            widget.assistant.isThinking ||
-                                widget.assistant.isConfiguring ||
-                                _dictation.listening ||
-                                _dictation.busy
-                            ? null
-                            : _editSettings,
-                        icon: const Icon(Icons.tune),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                if (widget.assistant.storageError case final error?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Text(
+                      error,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  key: const Key('assistant-transcript-viewport'),
+                  child: widget.assistant.isChecking
+                      ? const Center(child: CircularProgressIndicator())
+                      : widget.assistant.available
+                      ? _Transcript(
+                          messages: messages,
+                          controller: _transcript,
+                          isThinking: widget.assistant.isThinking,
+                        )
+                      : _Unavailable(
+                          reason: widget.assistant.unavailableReason ?? '',
+                        ),
                 ),
-              if (widget.assistant.storageError case final error?)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Text(
-                    error,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error,
+                if (_hasNewMessages)
+                  TextButton.icon(
+                    onPressed: _latest,
+                    icon: const Icon(Icons.arrow_downward),
+                    label: const Text('Latest message'),
+                  ),
+                if (!widget.assistant.available &&
+                    !widget.assistant.isChecking &&
+                    widget.assistant.canRetry)
+                  TextButton(
+                    onPressed: widget.assistant.initialize,
+                    child: Text(
+                      widget.assistant.providerLabel.startsWith('Apple')
+                          ? 'Retry Apple Intelligence'
+                          : 'Retry provider',
+                    ),
+                  ),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.maxHeight * .2,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        if (_dictation.error case final error?)
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                              error,
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          ),
+                        if (_dictation.needsModel)
+                          TextButton(
+                            onPressed: _dictation.busy
+                                ? null
+                                : _dictation.installModel,
+                            child: const Text('Download English speech model'),
+                          ),
+                        if (_dictation.listening || _dictation.busy)
+                          Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Text(
+                              _dictation.busy
+                                  ? 'Preparing dictation…'
+                                  : 'Listening on device… Tap stop, review, then send.',
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-              Expanded(
-                child: widget.assistant.isChecking
-                    ? const Center(child: CircularProgressIndicator())
-                    : widget.assistant.available
-                    ? _Transcript(
-                        messages: messages,
-                        controller: _transcript,
-                        isThinking: widget.assistant.isThinking,
-                      )
-                    : _Unavailable(
-                        reason: widget.assistant.unavailableReason ?? '',
-                      ),
-              ),
-              if (_hasNewMessages)
-                TextButton.icon(
-                  onPressed: _latest,
-                  icon: const Icon(Icons.arrow_downward),
-                  label: const Text('Latest message'),
-                ),
-              if (!widget.assistant.available &&
-                  !widget.assistant.isChecking &&
-                  widget.assistant.canRetry)
-                TextButton(
-                  onPressed: widget.assistant.initialize,
-                  child: Text(
-                    widget.assistant.providerLabel.startsWith('Apple')
-                        ? 'Retry Apple Intelligence'
-                        : 'Retry provider',
-                  ),
-                ),
-              if (_dictation.error case final error?)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    error,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ),
-              if (_dictation.needsModel)
-                TextButton(
-                  onPressed: _dictation.busy ? null : _dictation.installModel,
-                  child: const Text('Download English speech model'),
-                ),
-              if (_dictation.listening || _dictation.busy)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(
-                    _dictation.busy
-                        ? 'Preparing dictation…'
-                        : 'Listening on device… Tap stop, review, then send.',
-                  ),
-                ),
-              if (widget.assistant.available) ...[
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('assistant-input'),
-                          controller: _input,
-                          readOnly: _dictation.listening || _dictation.busy,
-                          focusNode: _inputFocus,
-                          minLines: 1,
-                          maxLines: 4,
-                          keyboardType: TextInputType.multiline,
-                          textInputAction: widget.compact
-                              ? TextInputAction.newline
-                              : TextInputAction.send,
-                          onSubmitted: widget.compact ? null : (_) => _send(),
-                          decoration: const InputDecoration(
-                            hintText: 'Ask about the area on the map',
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                if (widget.assistant.available) ...[
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const Key('assistant-input'),
+                            controller: _input,
+                            readOnly: _dictation.listening || _dictation.busy,
+                            focusNode: _inputFocus,
+                            minLines: 1,
+                            maxLines: widget.compact
+                                ? ((constraints.maxHeight - 150) /
+                                          MediaQuery.textScalerOf(
+                                            context,
+                                          ).scale(20))
+                                      .floor()
+                                      .clamp(1, 4)
+                                : 4,
+                            keyboardType: TextInputType.multiline,
+                            textInputAction: widget.compact
+                                ? TextInputAction.newline
+                                : TextInputAction.send,
+                            onSubmitted: widget.compact ? null : (_) => _send(),
+                            decoration: const InputDecoration(
+                              hintText: 'Ask about the area on the map',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (_dictation.supported)
-                        IconButton(
-                          key: const Key('assistant-microphone-button'),
-                          tooltip: _dictation.listening
-                              ? 'Stop dictation'
-                              : 'Dictate a question',
+                        const SizedBox(width: 8),
+                        if (_dictation.supported)
+                          IconButton(
+                            key: const Key('assistant-microphone-button'),
+                            tooltip: _dictation.listening
+                                ? 'Stop dictation'
+                                : 'Dictate a question',
+                            onPressed:
+                                widget.assistant.isThinking || _dictation.busy
+                                ? null
+                                : _toggleDictation,
+                            icon: Icon(
+                              _dictation.listening
+                                  ? Icons.stop_circle
+                                  : Icons.mic_none,
+                            ),
+                          ),
+                        IconButton.filled(
+                          key: const Key('assistant-send-button'),
+                          tooltip: 'Send message',
                           onPressed:
-                              widget.assistant.isThinking || _dictation.busy
+                              widget.assistant.isThinking ||
+                                  _dictation.listening ||
+                                  _dictation.busy
                               ? null
-                              : _toggleDictation,
-                          icon: Icon(
-                            _dictation.listening
-                                ? Icons.stop_circle
-                                : Icons.mic_none,
-                          ),
+                              : _send,
+                          icon: const Icon(Icons.arrow_upward, size: 18),
                         ),
-                      IconButton.filled(
-                        key: const Key('assistant-send-button'),
-                        tooltip: 'Send message',
-                        onPressed:
-                            widget.assistant.isThinking ||
-                                _dictation.listening ||
-                                _dictation.busy
-                            ? null
-                            : _send,
-                        icon: const Icon(Icons.arrow_upward, size: 18),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           );
         },
       ),

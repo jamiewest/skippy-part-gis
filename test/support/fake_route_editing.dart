@@ -62,8 +62,10 @@ class FakeEditableRouting
   Future<List<RoutePath>> routes(
     List<RouteStop> stops, {
     List<List<LatLng>> excludePolygons = const [],
+    List<LatLng> excludeLocations = const [],
     bool preferLocalRoads = false,
     List<RouteShapingPoint> shapingPoints = const [],
+    List<LatLng> preferredShape = const [],
   }) async {
     requests.add(List.of(shapingPoints));
     if (failRoute) {

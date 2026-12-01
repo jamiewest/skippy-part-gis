@@ -2,6 +2,7 @@ import 'dart:developer' as developer;
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 
 part 'app_database.g.dart';
 
@@ -191,7 +192,15 @@ class AppDatabase extends _$AppDatabase {
   /// The web build has no isolate; drift runs SQLite compiled to WebAssembly
   /// in a worker instead. See [_webOptions].
   AppDatabase()
-    : super(driftDatabase(name: 'riverside_atlas', web: _webOptions));
+    : super(
+        driftDatabase(
+          name: 'riverside_atlas',
+          native: const DriftNativeOptions(
+            databaseDirectory: getApplicationSupportDirectory,
+          ),
+          web: _webOptions,
+        ),
+      );
 
   /// Opens a database using [executor], primarily for tests.
   AppDatabase.forTesting(super.executor);

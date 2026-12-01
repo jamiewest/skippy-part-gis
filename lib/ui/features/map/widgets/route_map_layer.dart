@@ -51,6 +51,13 @@ class _RouteMapLayerState extends State<RouteMapLayer> {
                   widget.reserved,
                   model.panelOpen,
                 );
+          // An expanded phone sheet can cover the whole usable map. Defer
+          // framing until it collapses rather than fit into a negative area.
+          final size = widget.controller.camera.nonRotatedSize;
+          if (padding.vertical >= size.height - 1 ||
+              padding.horizontal >= size.width - 1) {
+            return;
+          }
           if (model.focusedManeuver case final point?) {
             widget.controller.move(
               point,
