@@ -1,13 +1,13 @@
 # Atlas App Review Notes (iOS & macOS)
 
-> Copy the **Notes for Review** section below into App Store Connect when submitting **Atlas** (`com.skippy.riversideAtlas`).
+> Copy the **Notes for Review** section below into App Store Connect when submitting **Atlas** (`dev.jamiewest.skippy`).
 
 ## Release Metadata Summary
 
 | Field | Value |
 | --- | --- |
 | App Name | Atlas |
-| Bundle Identifier | `com.skippy.riversideAtlas` |
+| Bundle Identifier | `dev.jamiewest.skippy` |
 | Version / Build | `1.0.0` (`1`) — from `pubspec.yaml` |
 | Platforms | iOS / iPadOS (15.0+) and macOS (12.0+) |
 | Primary Category | Navigation |

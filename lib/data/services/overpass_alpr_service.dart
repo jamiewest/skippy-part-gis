@@ -39,7 +39,7 @@ final class OverpassAlprService implements AlprCameraRepository {
   /// Caps how much of the county one request can pull at low zoom.
   static const maximumPaddingDegrees = 0.15;
 
-  static const _userAgent = 'riverside-atlas/1.0 (+com.skippy.riversideAtlas)';
+  static const _userAgent = 'riverside-atlas/1.0 (+dev.jamiewest.skippy)';
 
   final http.Client _client;
   final Uri _endpoint;

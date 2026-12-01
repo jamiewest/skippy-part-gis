@@ -136,7 +136,7 @@ class PhotonRouteGeocoder implements RouteGeocoder {
     }
     final headers = {
       'Accept': 'application/json',
-      if (!kIsWeb) 'User-Agent': 'Atlas/1.0 (com.skippy.riversideAtlas)',
+      if (!kIsWeb) 'User-Agent': 'Atlas/1.0 (dev.jamiewest.skippy)',
     };
     final response = await client
         .get(

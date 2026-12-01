@@ -3,7 +3,7 @@
 > **Draft for publication** — Replace `[TODO: ...]` placeholders with your live support email and public policy URL before submitting to App Store Connect.
 
 **Effective Date:** `[TODO: YYYY-MM-DD]`  
-**App:** Atlas (`com.skippy.riversideAtlas`)  
+**App:** Atlas (`dev.jamiewest.skippy`)  
 **Developer:** Skippy (`[TODO: Legal Entity / Developer Name]`)  
 **Contact:** `[TODO: privacy@example.com]`  
 **Public Policy URL:** `[TODO: https://example.com/atlas/privacy]`

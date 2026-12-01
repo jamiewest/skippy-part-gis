@@ -30,7 +30,7 @@ class MainFlutterWindow: NSWindow {
 
   private func registerAppMenuChannel(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
-      name: "com.skippy.riversideAtlas/app_menu",
+      name: "dev.jamiewest.skippy/app_menu",
       binaryMessenger: messenger
     )
     if let observer = menuObserver {
@@ -47,7 +47,7 @@ class MainFlutterWindow: NSWindow {
 
   private func registerCsvExportChannel(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
-      name: "com.skippy.riversideAtlas/csv_export",
+      name: "dev.jamiewest.skippy/csv_export",
       binaryMessenger: messenger
     )
     channel.setMethodCallHandler { [weak self] call, result in

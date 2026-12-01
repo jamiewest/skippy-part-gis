@@ -2782,7 +2782,7 @@ class _MapSurface extends StatelessWidget {
             if (enableBaseMap && viewModel.selectedImagery == null)
               TileLayer(
                 urlTemplate: atlasBasemapTileUrl,
-                userAgentPackageName: 'com.skippy.riversideAtlas',
+                userAgentPackageName: 'dev.jamiewest.skippy',
                 maxNativeZoom: atlasBasemapMaxNativeZoom,
                 evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
               ),
@@ -2792,7 +2792,7 @@ class _MapSurface extends StatelessWidget {
                   key: ValueKey('imagery-${imagery.id}'),
                   urlTemplate: imagery.serviceUri.toString(),
                   tileProvider: ArcGisImageTileProvider(),
-                  userAgentPackageName: 'com.skippy.riversideAtlas',
+                  userAgentPackageName: 'dev.jamiewest.skippy',
                   maxNativeZoom: 20,
                   evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
                 ),
@@ -2814,7 +2814,7 @@ class _MapSurface extends StatelessWidget {
                                 ? null
                                 : [overlay.service.layerId!],
                           ),
-                    userAgentPackageName: 'com.skippy.riversideAtlas',
+                    userAgentPackageName: 'dev.jamiewest.skippy',
                     maxNativeZoom: 20,
                     evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
                     errorTileCallback: (_, _, _) =>

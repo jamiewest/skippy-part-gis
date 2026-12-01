@@ -81,7 +81,7 @@ class OverpassRouteCameraService implements RouteCameraRepository {
               headers: {
                 'Accept': 'application/json',
                 if (!kIsWeb)
-                  'User-Agent': 'Atlas/1.0 (com.skippy.riversideAtlas)',
+                  'User-Agent': 'Atlas/1.0 (dev.jamiewest.skippy)',
               },
               body: {'data': query},
             )

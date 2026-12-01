@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 /// Method channel used on macOS to present an App Sandbox-safe `NSSavePanel`.
 const MethodChannel csvExportChannel = MethodChannel(
-  'com.skippy.riversideAtlas/csv_export',
+  'dev.jamiewest.skippy/csv_export',
 );
 
 /// Whether [saveCsvExport] can write a file the user can get at afterwards.

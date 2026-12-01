@@ -8,7 +8,7 @@
 PRODUCT_NAME = Atlas
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.skippy.riversideAtlas
+PRODUCT_BUNDLE_IDENTIFIER = dev.jamiewest.skippy
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 Skippy. All rights reserved.

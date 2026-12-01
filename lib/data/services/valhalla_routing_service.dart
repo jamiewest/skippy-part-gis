@@ -68,7 +68,7 @@ class ValhallaRoutingService
           endpoint,
           headers: {
             'Content-Type': 'application/json',
-            if (!kIsWeb) 'User-Agent': 'Atlas/1.0 (com.skippy.riversideAtlas)',
+            if (!kIsWeb) 'User-Agent': 'Atlas/1.0 (dev.jamiewest.skippy)',
           },
           body: jsonEncode({
             'locations': [
@@ -248,7 +248,7 @@ class ValhallaRoutingService
             headers: {
               'Content-Type': 'application/json',
               if (!kIsWeb)
-                'User-Agent': 'Atlas/1.0 (com.skippy.riversideAtlas)',
+                'User-Agent': 'Atlas/1.0 (dev.jamiewest.skippy)',
             },
             body: jsonEncode({
               'locations': [

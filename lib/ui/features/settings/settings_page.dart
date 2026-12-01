@@ -9,7 +9,7 @@ import 'package:riverside_atlas/ui/features/settings/about_page.dart';
 
 /// Method channel triggered by the macOS `Atlas → Settings…` (`⌘,`) menu item.
 const MethodChannel atlasAppMenuChannel = MethodChannel(
-  'com.skippy.riversideAtlas/app_menu',
+  'dev.jamiewest.skippy/app_menu',
 );
 
 /// Opens [SettingsPage] as a centered dialog on wide screens or a pushed route
